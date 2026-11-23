@@ -33,7 +33,10 @@ def _template(*parts: str) -> str:
     return resources.files("hermes_teamkit").joinpath("templates", *parts).read_text(encoding="utf-8")
 
 
-def render_soul(preset: str, role: str, name: str, board: str, owner: str, creators: list[str]) -> str:
+PLACEHOLDER = "TODO:"
+
+
+def render_soul(preset: str, role: Optional[str], name: str, board: str, owner: str, creators: list[str]) -> str:
     spec = PRESETS[preset]
     research = spec["research"]
     fields = {"name": name, "board": board, "owner": owner, "creators": "、".join(f"`{c}`" for c in creators)}
@@ -44,7 +47,7 @@ def render_soul(preset: str, role: str, name: str, board: str, owner: str, creat
             head, sep, tail = text.partition("\n## 界線")
             text = head.rstrip() + "\n" + extra + "\n" + sep.lstrip("\n") + tail if sep else text + extra
         return text
-    head = _template(preset, f"{role}.md").format(**fields).rstrip()
+    head = (_template(preset, f"{role}.md") if role else _template("custom.md")).format(**fields).rstrip()
     shared = _template("shared.md").format(
         **fields,
         verdicts="SUPPORTED、REFUTED、INCONCLUSIVE 或 ISSUES" if research else "PASS 或 ISSUES",
@@ -116,6 +119,7 @@ class Step:
 @dataclass
 class Plan:
     steps: list[Step] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
 
     def add(self, describe: str, apply: Callable[[], Any]) -> None:
         self.steps.append(Step(describe, apply))
@@ -157,7 +161,7 @@ def plan_init(board: str, preset: str, prefix: str, workdir: Optional[str], *, f
                 path.write_text(text, encoding="utf-8")
             plan.add(f"寫入 {name}/SOUL.md" + ("(覆寫，先備份)" if current.strip() else ""), write_soul)
         elif current.strip() and current.strip() != soul.strip():
-            plan.add(f"保留 {name}/SOUL.md(已有內容；要覆寫加 --force-soul)", lambda: None)
+            plan.notes.append(f"保留 {name}/SOUL.md:和目前的範本不同，要覆寫加 --force-soul")
         changes = config_changes(read_yaml(pdir / "config.yaml"), profile_settings=True, default_home=False)
         if changes or not profile_exists(name):
             plan.add(f"更新 {name}/config.yaml: " + ", ".join(".".join(p) for p, _ in
@@ -173,11 +177,61 @@ def plan_init(board: str, preset: str, prefix: str, workdir: Optional[str], *, f
                      _config_writer("default", stamp, profile_settings=False, default_home=True))
 
     current_cfg = config.load(board) if board_exists(board) else None
-    desired = {**config.DEFAULTS, **(current_cfg or {}), "preset": preset, "roles": list(names.values()),
+    roles = list((current_cfg or {}).get("roles") or [])
+    roles += [n for n in names.values() if n not in roles]
+    desired = {**config.DEFAULTS, **(current_cfg or {}), "preset": preset, "roles": roles,
                "owner": owner, "reviewer": reviewer, "research": spec["research"]}
     desired["card_creators"] = sorted(set(desired.get("card_creators") or []) | {owner})
     if current_cfg != desired:
         plan.add(f"寫入 {board}/teamkit.yaml(owner={owner}, reviewer={reviewer})", lambda: config.save(board, desired))
+    return plan
+
+
+def plan_add_role(board: str, name: str, like: Optional[str] = None, *, creator: bool = False,
+                  force_soul: bool = False) -> Plan:
+    from hermes_cli.profiles import get_profile_dir, profile_exists
+
+    cfg = config.load(board)
+    if cfg is None:
+        raise ValueError(f"看板 {board} 沒有 teamkit.yaml;先跑 hermes teamkit init")
+    spec = PRESETS[cfg["preset"]]
+    if like is not None:
+        if like == spec["owner"]:
+            raise ValueError(f"一個看板只有一個 owner;--like 不能是 {like}")
+        if like not in spec["roles"]:
+            choices = ", ".join(r for r in spec["roles"] if r != spec["owner"])
+            raise ValueError(f"preset {cfg['preset']} 沒有角色 {like};可用: {choices}")
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    creators = sorted(config.creators(cfg) | ({name} if creator else set()))
+    plan = Plan()
+    if not profile_exists(name):
+        def make_profile() -> None:
+            from hermes_cli.profiles import create_profile
+
+            create_profile(name, no_alias=True)
+        plan.add(f"建立 profile {name}", make_profile)
+    soul_path = get_profile_dir(name) / "SOUL.md"
+    soul = render_soul(cfg["preset"], like, name, board, cfg["owner"], creators)
+    current = soul_path.read_text(encoding="utf-8") if soul_path.is_file() else ""
+    exists = profile_exists(name) and bool(current.strip())
+    if current.strip() != soul.strip() and (not exists or force_soul):
+        def write_soul() -> None:
+            soul_path.parent.mkdir(parents=True, exist_ok=True)
+            backup(soul_path, stamp)
+            soul_path.write_text(soul, encoding="utf-8")
+        source = f"照 {like} 的範本" if like else "只有共用區塊，開頭要自己填"
+        plan.add(f"寫入 {name}/SOUL.md({source})", write_soul)
+    elif current.strip() != soul.strip():
+        plan.notes.append(f"保留 {name}/SOUL.md:和範本不同，要覆寫加 --force-soul")
+    changes = config_changes(read_yaml(get_profile_dir(name) / "config.yaml"), profile_settings=True, default_home=False)
+    if changes or not profile_exists(name):
+        plan.add(f"更新 {name}/config.yaml: " + ", ".join(".".join(p) for p, _ in (changes or list(PROFILE_SETTINGS))),
+                 _config_writer(name, stamp, profile_settings=True, default_home=False))
+    desired = {**cfg, "roles": list(cfg["roles"]) + ([name] if name not in cfg["roles"] else [])}
+    if creator:
+        desired["card_creators"] = sorted(set(cfg.get("card_creators") or []) | {name})
+    if desired != cfg:
+        plan.add(f"登記到 {board}/teamkit.yaml" + ("(可開卡)" if creator else ""), lambda: config.save(board, desired))
     return plan
 
 
@@ -226,6 +280,8 @@ def doctor(board: str, now: Optional[float] = None) -> list[Finding]:
         problems = []
         if not soul.strip():
             problems.append("SOUL.md 是空的")
+        elif PLACEHOLDER in soul:
+            problems.append("SOUL.md 開頭還是 TODO,要寫這個角色的職責")
         if not plugin_enabled(pcfg):
             problems.append("沒有啟用 teamkit plugin")
         for path, value in PROFILE_SETTINGS:

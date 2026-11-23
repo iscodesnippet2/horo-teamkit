@@ -54,6 +54,49 @@ def test_existing_soul_kept_unless_forced():
     assert list(soul.parent.glob("SOUL.md.bak-teamkit-*"))
 
 
+def _apply(plan):
+    for step in plan.steps:
+        step.apply()
+
+
+def test_add_role_like_existing_role_survives_reinit():
+    from hermes_cli.profiles import get_profile_dir
+
+    slug, prefix = f"init{next(_n)}", f"a{next(_n)}-"
+    _apply(setup.plan_init(slug, "research", prefix, None))
+    extra = f"{prefix}explorer-b"
+    _apply(setup.plan_add_role(slug, extra, "explorer"))
+    soul = (get_profile_dir(extra) / "SOUL.md").read_text()
+    assert soul.startswith(f"你是 {extra}。執行一條路徑")
+    pcfg = yaml.safe_load((get_profile_dir(extra) / "config.yaml").read_text())
+    assert "teamkit" in pcfg["plugins"]["enabled"]
+    assert extra in config.load(slug)["roles"]
+    assert setup.plan_add_role(slug, extra, "explorer").steps == []
+    _apply(setup.plan_init(slug, "research", prefix, None))
+    assert extra in config.load(slug)["roles"]
+    assert not any(f.level == "FAIL" for f in setup.doctor(slug))
+
+
+def test_add_custom_role_needs_its_own_head():
+    slug, prefix = f"init{next(_n)}", f"c{next(_n)}-"
+    _apply(setup.plan_init(slug, "dev", prefix, None))
+    name = f"{prefix}writer"
+    _apply(setup.plan_add_role(slug, name, creator=True))
+    assert name in config.load(slug)["card_creators"]
+    assert any(f.level == "FAIL" and "TODO" in f.message for f in setup.doctor(slug))
+
+
+def test_add_role_rejects_owner_and_unknown_templates():
+    slug, prefix = f"init{next(_n)}", f"r{next(_n)}-"
+    _apply(setup.plan_init(slug, "dev", prefix, None))
+    with pytest.raises(ValueError):
+        setup.plan_add_role(slug, f"{prefix}x", "orchestrator")
+    with pytest.raises(ValueError):
+        setup.plan_add_role(slug, f"{prefix}x", "explorer")
+    with pytest.raises(ValueError):
+        setup.plan_add_role("no-such-board", f"{prefix}x", "qa")
+
+
 def test_doctor_fails_when_plugin_disabled():
     from hermes_cli.profiles import get_profile_dir
 

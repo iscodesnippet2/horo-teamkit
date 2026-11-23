@@ -35,6 +35,22 @@ hermes teamkit init --board lab --preset research --prefix lab- --workdir ~/work
 | `dev` | orchestrator | reviewer | architect、developer、qa、ops |
 | `research` | pi | critic | analyst、engineer、explorer、replicator |
 
+## 增加角色
+
+```bash
+hermes teamkit add-role --board lab --name lab-explorer-b --like explorer --yes
+hermes teamkit add-role --board lab --name lab-writer --creator --yes
+```
+
+- **`--like <角色>`**:照該角色的範本產生 SOUL。適合多開同類角色，例如讓用不同模型的 explorer 各接不同路徑。
+- **省略 `--like`**:SOUL 只產生共用區塊，開頭的 `TODO:` 要自己改寫，改好之前 doctor 會判為 FAIL。
+- **`--creator`**:允許這個角色開卡。
+- **owner 不能複製**:每個看板只有一個 owner。
+
+新角色會套用和 `init` 相同的 config 設定，並登記到 `teamkit.yaml` 的 `roles`。重跑 `init` 不會把它洗掉。
+
+SOUL 不寫死「誰能開卡」,而是請 agent 看 `hermes teamkit status` 第二行。所以新增可開卡的角色後，其他角色的 SOUL 不用跟著改。
+
 ## 會強制的規則
 
 這些規則只在有啟用 teamkit 的 profile 生效。

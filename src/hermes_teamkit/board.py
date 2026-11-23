@@ -147,6 +147,9 @@ def last_tick(board: str) -> Optional[float]:
 def status(board: str, cfg: Optional[dict[str, Any]], now: Optional[float] = None) -> dict[str, Any]:
     now = time.time() if now is None else now
     out: dict[str, Any] = {"board": board, "configured": cfg is not None}
+    if cfg is not None:
+        out.update(owner=cfg.get("owner"), reviewer=cfg.get("reviewer"),
+                   card_creators=sorted(config.creators(cfg)), roles=list(cfg.get("roles") or []))
     with closing(connect(board)) as conn:
         out["counts"] = _counts(conn)
         out["running"] = [
