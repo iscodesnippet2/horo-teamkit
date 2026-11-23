@@ -1,0 +1,238 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+from contextlib import closing
+from pathlib import Path
+from typing import Any, Optional
+
+from . import board as board_ops
+from . import config
+
+SECTIONS = (("purpose", "目的"), ("facts", "已知事實"), ("steps", "做法"), ("done_when", "完成條件"),
+            ("report", "回報"))
+CRITERIA = (("supported", "SUPPORTED"), ("refuted", "REFUTED"))
+LEDGER_STATUSES = ("SUPPORTED", "REFUTED", "INCONCLUSIVE")
+
+
+def _ok(**data: Any) -> str:
+    return json.dumps({"ok": True, **data}, ensure_ascii=False)
+
+
+def _err(message: str) -> str:
+    return json.dumps({"ok": False, "error": message}, ensure_ascii=False)
+
+
+def _board_cfg(args: dict[str, Any]) -> tuple[Optional[str], Optional[dict[str, Any]]]:
+    name = config.current_board(args)
+    return name, config.load(name)
+
+
+def build_card_body(args: dict[str, Any], kind: str) -> str:
+    missing = [key for key, _ in SECTIONS if not str(args.get(key) or "").strip()]
+    if missing:
+        raise ValueError("缺少段落: " + ", ".join(missing))
+    parts = []
+    if args.get("instructed_by"):
+        parts.append(f"指示者: {args['instructed_by']}")
+    for key, heading in SECTIONS:
+        parts.append(f"## {heading}\n{str(args[key]).strip()}")
+        if key == "steps" and kind == "path":
+            criteria = args.get("criteria") or {}
+            lacking = [k for k, _ in CRITERIA if not str(criteria.get(k) or "").strip()]
+            if lacking:
+                raise ValueError("路徑卡要在開跑前寫好判定條件: " + ", ".join(lacking))
+            lines = [f"- {label}: {str(criteria[k]).strip()}" for k, label in CRITERIA]
+            lines.append("- 其他結果: INCONCLUSIVE")
+            parts.append("## 判定條件(開跑前寫定，只有 owner 能改)\n" + "\n".join(lines))
+    return "\n\n".join(parts)
+
+
+def open_card(args: dict[str, Any], **_: Any) -> str:
+    name, cfg = _board_cfg(args)
+    if cfg is None:
+        return _err(f"看板 {name!r} 沒有 teamkit 設定")
+    profile = config.current_profile()
+    if profile not in config.creators(cfg):
+        return _err(f"{profile} 不能開卡；把提案寫進完成摘要的 metadata.proposed_cards")
+    kind = args.get("kind") or "task"
+    if kind not in ("task", "path", "gate"):
+        return _err("kind 只能是 task、path、gate")
+    if kind == "path" and not cfg.get("research"):
+        return _err("這個看板沒有開 research")
+    try:
+        body = build_card_body(args, kind)
+    except ValueError as exc:
+        return _err(str(exc))
+    workspace = str(args.get("workspace") or "")
+    ws_kind, ws_path = None, None
+    if workspace == "worktree":
+        ws_kind = "worktree"
+    elif workspace.startswith("dir:"):
+        ws_kind, ws_path = "dir", workspace[4:]
+    elif workspace:
+        return _err("workspace 只能是 worktree 或 dir:<path>")
+    from hermes_cli.kanban_db import create_task
+
+    title = str(args.get("title") or "").strip()
+    if not title:
+        return _err("缺少 title")
+    if kind == "path" and not title.startswith("路徑:"):
+        title = "路徑:" + title
+    if kind == "gate" and not title.startswith("關卡:"):
+        title = "關卡:" + title
+    with closing(board_ops.connect(name)) as conn:
+        task_id = create_task(
+            conn, title=title, body=body, assignee=args.get("assignee") or None, created_by=profile,
+            workspace_kind=ws_kind, workspace_path=ws_path, parents=list(args.get("parents") or []),
+            max_runtime_seconds=int(args.get("max_runtime_seconds") or cfg["max_runtime_seconds"]), board=name,
+        )
+    return _ok(task_id=task_id, title=title)
+
+
+def _ledger_path(name: str) -> Path:
+    return config.board_path(name) / "ledger.jsonl"
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _read_ledger(name: str) -> list[dict[str, Any]]:
+    path = _ledger_path(name)
+    if not path.is_file():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def ledger_add(args: dict[str, Any], **_: Any) -> str:
+    name, cfg = _board_cfg(args)
+    if cfg is None or not cfg.get("research"):
+        return _err("這個看板沒有開 research")
+    claim = str(args.get("claim") or "").strip()
+    status = str(args.get("status") or "").upper()
+    if not claim:
+        return _err("缺少 claim")
+    if status not in LEDGER_STATUSES:
+        return _err("status 只能是 " + "、".join(LEDGER_STATUSES))
+    artifacts = args.get("artifacts") or []
+    if not artifacts:
+        return _err("每個主張都要附證據檔(artifacts)")
+    hashed = []
+    for raw in artifacts:
+        path = Path(str(raw)).expanduser()
+        if not path.is_file():
+            return _err(f"證據檔不存在: {raw}")
+        hashed.append({"path": str(path.resolve()), "sha256": _sha256(path)})
+    entries = _read_ledger(name)
+    entry = {
+        "id": f"L-{len(entries) + 1:04d}", "claim": claim, "status": status,
+        "card": args.get("card") or config.current_task(), "author": config.current_profile(),
+        "replicated": False, "artifacts": hashed, "at": time.time(),
+    }
+    if args.get("replicates"):
+        target = next((e for e in entries if e["id"] == args["replicates"]), None)
+        if target is None:
+            return _err(f"找不到 {args['replicates']}")
+        if target["author"] == entry["author"]:
+            return _err("重現者不能是原作者")
+        entry["replicates"] = target["id"]
+    path = _ledger_path(name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    return _ok(id=entry["id"])
+
+
+def ledger_query(args: dict[str, Any], **_: Any) -> str:
+    name, cfg = _board_cfg(args)
+    if cfg is None or not cfg.get("research"):
+        return _err("這個看板沒有開 research")
+    entries = _read_ledger(name)
+    replicated = {e["replicates"] for e in entries if e.get("replicates") and e["status"] == "SUPPORTED"}
+    out = []
+    for e in entries:
+        if args.get("status") and e["status"] != str(args["status"]).upper():
+            continue
+        if args.get("card") and e.get("card") != args["card"]:
+            continue
+        changed = [a["path"] for a in e["artifacts"]
+                   if not Path(a["path"]).is_file() or _sha256(Path(a["path"])) != a["sha256"]]
+        out.append({**e, "replicated": e["id"] in replicated, "artifacts_changed": changed})
+    return _ok(entries=out)
+
+
+def team_status(args: dict[str, Any], **_: Any) -> str:
+    name, cfg = _board_cfg(args)
+    if not name:
+        return _err("需要 board")
+    return _ok(**board_ops.status(name, cfg))
+
+
+def _p(type_: str, description: str) -> dict[str, Any]:
+    return {"type": type_, "description": description}
+
+
+BOARD = _p("string", "看板 slug;kanban worker 內可省略")
+
+SCHEMAS: dict[str, dict[str, Any]] = {
+    "teamkit_open_card": {
+        "name": "teamkit_open_card",
+        "description": "用五段格式開卡(目的、已知事實、做法、完成條件、回報)。kind=path 時還要開跑前寫好的判定條件。只有 owner 與 card_creators 能用。",
+        "parameters": {"type": "object", "properties": {
+            "board": BOARD,
+            "kind": {"type": "string", "enum": ["task", "path", "gate"]},
+            "title": _p("string", "卡片標題"),
+            "assignee": _p("string", "負責的 profile"),
+            "instructed_by": _p("string", "指示者與頂層卡 id,寫在第一行"),
+            "purpose": _p("string", "目的"),
+            "facts": _p("string", "已知事實：查過的事實，worker 不用重查"),
+            "steps": _p("string", "做法：檔案與可直接用的指令"),
+            "done_when": _p("string", "完成條件：用指令或輸出證明"),
+            "report": _p("string", "回報給誰、寫在哪"),
+            "criteria": {"type": "object", "description": "kind=path 必填",
+                         "properties": {"supported": _p("string", "什麼結果算 SUPPORTED"),
+                                        "refuted": _p("string", "什麼結果算 REFUTED(該停)")}},
+            "parents": {"type": "array", "items": {"type": "string"}},
+            "workspace": _p("string", "worktree 或 dir:<path>"),
+            "max_runtime_seconds": _p("integer", "預設取 teamkit.yaml"),
+        }, "required": ["title", "assignee", "purpose", "facts", "steps", "done_when", "report"]},
+    },
+    "teamkit_ledger_add": {
+        "name": "teamkit_ledger_add",
+        "description": "把一個主張寫進研究帳本。每個主張都要附存在的證據檔，會記下 sha256。重現時用 replicates 指向原主張，重現者不能是原作者。",
+        "parameters": {"type": "object", "properties": {
+            "board": BOARD,
+            "claim": _p("string", "主張，一句話"),
+            "status": {"type": "string", "enum": list(LEDGER_STATUSES)},
+            "artifacts": {"type": "array", "items": {"type": "string"}, "description": "證據檔絕對路徑"},
+            "card": _p("string", "所屬卡號，預設為目前的卡"),
+            "replicates": _p("string", "要重現的帳本 id"),
+        }, "required": ["claim", "status", "artifacts"]},
+    },
+    "teamkit_ledger_query": {
+        "name": "teamkit_ledger_query",
+        "description": "查研究帳本，會重新核對證據檔 hash,並標出哪些主張已被他人重現。",
+        "parameters": {"type": "object", "properties": {
+            "board": BOARD, "status": {"type": "string", "enum": list(LEDGER_STATUSES)},
+            "card": _p("string", "只看這張卡的主張"),
+        }, "required": []},
+    },
+    "teamkit_status": {
+        "name": "teamkit_status",
+        "description": "看板一覽：各狀態數量、執行中、被擋住、久停在 review、非授權者開的卡、tick 時間。",
+        "parameters": {"type": "object", "properties": {"board": BOARD}, "required": []},
+    },
+}
+
+HANDLERS = {
+    "teamkit_open_card": open_card,
+    "teamkit_ledger_add": ledger_add,
+    "teamkit_ledger_query": ledger_query,
+    "teamkit_status": team_status,
+}

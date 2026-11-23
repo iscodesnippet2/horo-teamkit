@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hermes-teamkit"
+version = "0.1.0"
+description = "Run a team of Hermes profiles on one kanban board: owner escalation, reviewer routing, card templates, research ledger."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = ["horo-next==0.23.0", "PyYAML>=6"]
+
+[project.entry-points."hermes_agent.plugins"]
+teamkit = "hermes_teamkit"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+hermes_teamkit = ["templates/*/*.md", "templates/*.md", "skills/*/SKILL.md"]

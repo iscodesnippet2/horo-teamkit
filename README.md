@@ -1,0 +1,76 @@
+# hermes-teamkit
+
+在一個 Hermes kanban 看板上，運作一組分工的 profile。只支援 `horo-next==0.23.0`。
+
+## 安裝
+
+```bash
+pip install hermes-teamkit          # 和 horo-next 裝在同一個環境
+hermes plugins enable teamkit       # 先在預設 home 啟用，hermes teamkit 指令才會出現
+hermes teamkit init --board lab --preset research --prefix lab- --workdir ~/work/lab
+hermes teamkit init --board lab --preset research --prefix lab- --workdir ~/work/lab --yes
+```
+
+`init` 預設只列出計畫，加 `--yes` 才會寫入。它會做這些事:
+
+- 建立看板。
+- 建立每個角色的 profile,並寫入 SOUL.md。已經有內容的 SOUL 會保留，加 `--force-soul` 才覆寫。
+- 調整每個 profile 的 config.yaml:`agent.max_turns=250`、`approvals.single_query_mode=deny`、開啟記憶，並啟用 teamkit。
+- 在預設 home 啟用 teamkit,並把 `kanban.auto_decompose` 設為 false。不想動預設 home 就加 `--no-default-home`。
+- 寫入看板的 `teamkit.yaml`。
+
+覆寫任何檔案之前，都會先備份成 `*.bak-teamkit-<時間>`。重跑 `init` 只會補上缺少的部分。
+
+接著:
+
+1. 每個 profile 自己設定 `model`、`fallback_providers` 和 `.env`。profile 不會讀預設 home 的 `.env`。
+2. 跑 `hermes teamkit doctor --board lab`,把 FAIL 都處理掉。
+3. 定時跑 `hermes teamkit tick --board lab`,例如每 5 分鐘一次的 crontab。
+4. 重啟 gateway,讓 dispatcher 載入 teamkit。
+
+## 預設角色
+
+| preset | owner | 自動審查 | 其他角色 |
+|---|---|---|---|
+| `dev` | orchestrator | reviewer | architect、developer、qa、ops |
+| `research` | pi | critic | analyst、engineer、explorer、replicator |
+
+## 會強制的規則
+
+這些規則只在有啟用 teamkit 的 profile 生效。
+
+| 規則 | 做法 |
+|---|---|
+| 送審一定交給 reviewer | `kanban_request_review` 沒帶 reviewer 時，自動補上 `teamkit.yaml` 的 reviewer |
+| 只有 owner 和 `card_creators` 能開卡 | 其他人呼叫 `kanban_create` 會被擋下，改寫進 `metadata.proposed_cards` |
+| 開卡要用範本 | `require_template: true` 時，`kanban_create` 一律擋下，改用 `teamkit_open_card` |
+| 不能直接 commit 到受保護分支 | 偵測 `terminal` 指令中的 `git commit`,分支在 `protected_branches` 裡就擋下 |
+| 卡片被擋住要升級給 owner | 觸發 `kanban_task_blocked` 時開 owner 卡;同一張卡已有未結的 owner 卡時，改成在那張卡留言 |
+| 看板閒置要叫醒 owner | `tick` 在沒有 ready、running、review 的卡，且閒置超過 `idle_seconds` 時開 owner 卡，每段閒置期只開一次 |
+
+## 工具
+
+- `teamkit_open_card`:用五段格式開卡。`kind=path` 時，必須先寫好判定條件才能開。
+- `teamkit_ledger_add`、`teamkit_ledger_query`:研究帳本。每個主張都要附證據檔並記下 sha256;重現者不能是原作者。查詢時會重新核對 hash。
+- `teamkit_status`:看板一覽，與 `hermes teamkit status` 相同。
+
+## Skill
+
+這三個 skill 用 `skill_view("teamkit:<名稱>")` 讀取，`hermes skills list` 不會列出 plugin 的 skill:
+
+- `card-writing`:卡片寫法。
+- `owner-ops`:owner 的例外處理。
+- `research-gates`:路徑、關卡與帳本。
+
+## 做不到的事
+
+- **規則只在啟用 teamkit 的行程生效**:hook 只在有啟用 teamkit 的 profile 裡執行。沒啟用的 profile 和人工操作都不受限制，doctor 會列出沒啟用的 profile。
+- **commit 偵測不完整**:只看 `terminal` 指令裡的 `git commit`。其他寫法(例如腳本裡的 commit)偵測不到。
+- **限流後審查不派工的問題，只能發現、不能修**:這是 Hermes 本身的 bug,卡片曾被限流後，殘留的錯誤會讓審查一直不派工。teamkit 只能在 status 列出久停在 review 的卡，要手動 `reassign <id> none` 再 `reassign <id> <reviewer>`。
+
+## 開發
+
+```bash
+pip install -e . pytest
+python -m pytest
+```

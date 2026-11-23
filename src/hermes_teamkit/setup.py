@@ -1,0 +1,252 @@
+from __future__ import annotations
+
+import shutil
+import time
+from dataclasses import dataclass, field
+from importlib import resources
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+import yaml
+
+from . import board as board_ops
+from . import config
+
+PLUGIN = "teamkit"
+
+PRESETS: dict[str, dict[str, Any]] = {
+    "dev": {"owner": "orchestrator", "reviewer": "reviewer",
+            "roles": ["orchestrator", "architect", "developer", "reviewer", "qa", "ops"], "research": False},
+    "research": {"owner": "pi", "reviewer": "critic",
+                 "roles": ["pi", "analyst", "engineer", "explorer", "critic", "replicator"], "research": True},
+}
+
+PROFILE_SETTINGS: tuple[tuple[tuple[str, ...], Any], ...] = (
+    (("agent", "max_turns"), 250),
+    (("approvals", "single_query_mode"), "deny"),
+    (("memory", "memory_enabled"), True),
+    (("memory", "user_profile_enabled"), False),
+)
+
+
+def _template(*parts: str) -> str:
+    return resources.files("hermes_teamkit").joinpath("templates", *parts).read_text(encoding="utf-8")
+
+
+def render_soul(preset: str, role: str, name: str, board: str, owner: str, creators: list[str]) -> str:
+    spec = PRESETS[preset]
+    research = spec["research"]
+    fields = {"name": name, "board": board, "owner": owner, "creators": "、".join(f"`{c}`" for c in creators)}
+    if role == spec["owner"]:
+        text = _template("owner.md").format(**fields)
+        if research:
+            extra = _template("research", "pi-extra.md")
+            head, sep, tail = text.partition("\n## 界線")
+            text = head.rstrip() + "\n" + extra + "\n" + sep.lstrip("\n") + tail if sep else text + extra
+        return text
+    head = _template(preset, f"{role}.md").format(**fields).rstrip()
+    shared = _template("shared.md").format(
+        **fields,
+        verdicts="SUPPORTED、REFUTED、INCONCLUSIVE 或 ISSUES" if research else "PASS 或 ISSUES",
+        extra_metadata="、`ledger_ids`、`foundation_version`" if research else "",
+        memory_extra="不記探索的發現或結論，那些寫進帳本。" if research else "",
+    )
+    return head + "\n\n" + shared
+
+
+def _get(data: dict[str, Any], path: tuple[str, ...]) -> Any:
+    for key in path:
+        if not isinstance(data, dict):
+            return None
+        data = data.get(key)
+    return data
+
+
+def _set(data: dict[str, Any], path: tuple[str, ...], value: Any) -> None:
+    for key in path[:-1]:
+        nxt = data.get(key)
+        if not isinstance(nxt, dict):
+            nxt = {}
+            data[key] = nxt
+        data = nxt
+    data[path[-1]] = value
+
+
+def read_yaml(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        return {}
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return data if isinstance(data, dict) else {}
+
+
+def backup(path: Path, stamp: str) -> Optional[Path]:
+    if not path.exists():
+        return None
+    target = path.with_name(f"{path.name}.bak-teamkit-{stamp}")
+    shutil.copy2(path, target)
+    return target
+
+
+def plugin_enabled(cfg: dict[str, Any]) -> bool:
+    enabled = _get(cfg, ("plugins", "enabled")) or []
+    disabled = _get(cfg, ("plugins", "disabled")) or []
+    return PLUGIN in enabled and PLUGIN not in disabled
+
+
+def config_changes(cfg: dict[str, Any], *, profile_settings: bool, default_home: bool) -> list[tuple[tuple[str, ...], Any]]:
+    changes: list[tuple[tuple[str, ...], Any]] = []
+    if profile_settings:
+        changes += [(path, value) for path, value in PROFILE_SETTINGS if _get(cfg, path) != value]
+    if not plugin_enabled(cfg):
+        enabled = [p for p in (_get(cfg, ("plugins", "enabled")) or []) if p != PLUGIN] + [PLUGIN]
+        changes.append((("plugins", "enabled"), enabled))
+        if PLUGIN in (_get(cfg, ("plugins", "disabled")) or []):
+            changes.append((("plugins", "disabled"), [p for p in _get(cfg, ("plugins", "disabled")) if p != PLUGIN]))
+    if default_home and _get(cfg, ("kanban", "auto_decompose")) is not False:
+        changes.append((("kanban", "auto_decompose"), False))
+    return changes
+
+
+@dataclass
+class Step:
+    describe: str
+    apply: Callable[[], Any]
+
+
+@dataclass
+class Plan:
+    steps: list[Step] = field(default_factory=list)
+
+    def add(self, describe: str, apply: Callable[[], Any]) -> None:
+        self.steps.append(Step(describe, apply))
+
+
+def plan_init(board: str, preset: str, prefix: str, workdir: Optional[str], *, force_soul: bool = False,
+              enable_default: bool = True) -> Plan:
+    from hermes_cli.kanban_db import board_exists
+    from hermes_cli.profiles import get_profile_dir, profile_exists
+
+    spec = PRESETS[preset]
+    names = {role: f"{prefix}{role}" for role in spec["roles"]}
+    owner, reviewer = names[spec["owner"]], names[spec["reviewer"]]
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    plan = Plan()
+
+    if not board_exists(board):
+        def make_board() -> None:
+            from hermes_cli.kanban_db_boards import create_board
+
+            create_board(board, default_workdir=workdir)
+        plan.add(f"建立看板 {board}" + (f"(default_workdir={workdir})" if workdir else ""), make_board)
+
+    for role, name in names.items():
+        if not profile_exists(name):
+            def make_profile(name: str = name) -> None:
+                from hermes_cli.profiles import create_profile
+
+                create_profile(name, no_alias=True)
+            plan.add(f"建立 profile {name}", make_profile)
+        pdir = get_profile_dir(name)
+        soul_path = pdir / "SOUL.md"
+        soul = render_soul(preset, role, name, board, owner, [owner])
+        current = soul_path.read_text(encoding="utf-8") if soul_path.is_file() else ""
+        if current.strip() != soul.strip() and (not current.strip() or force_soul):
+            def write_soul(path: Path = soul_path, text: str = soul) -> None:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                backup(path, stamp)
+                path.write_text(text, encoding="utf-8")
+            plan.add(f"寫入 {name}/SOUL.md" + ("(覆寫，先備份)" if current.strip() else ""), write_soul)
+        elif current.strip() and current.strip() != soul.strip():
+            plan.add(f"保留 {name}/SOUL.md(已有內容；要覆寫加 --force-soul)", lambda: None)
+        changes = config_changes(read_yaml(pdir / "config.yaml"), profile_settings=True, default_home=False)
+        if changes or not profile_exists(name):
+            plan.add(f"更新 {name}/config.yaml: " + ", ".join(".".join(p) for p, _ in
+                                                              (changes or list(PROFILE_SETTINGS))),
+                     _config_writer(name, stamp, profile_settings=True, default_home=False))
+
+    if enable_default:
+        changes = config_changes(read_yaml(get_profile_dir("default") / "config.yaml"),
+                                 profile_settings=False, default_home=True)
+        if changes:
+            plan.add("更新預設 home 的 config.yaml(dispatcher 要載入 teamkit): " +
+                     ", ".join(".".join(p) for p, _ in changes),
+                     _config_writer("default", stamp, profile_settings=False, default_home=True))
+
+    current_cfg = config.load(board) if board_exists(board) else None
+    desired = {**config.DEFAULTS, **(current_cfg or {}), "preset": preset, "roles": list(names.values()),
+               "owner": owner, "reviewer": reviewer, "research": spec["research"]}
+    desired["card_creators"] = sorted(set(desired.get("card_creators") or []) | {owner})
+    if current_cfg != desired:
+        plan.add(f"寫入 {board}/teamkit.yaml(owner={owner}, reviewer={reviewer})", lambda: config.save(board, desired))
+    return plan
+
+
+def _config_writer(name: str, stamp: str, *, profile_settings: bool, default_home: bool) -> Callable[[], None]:
+    def write() -> None:
+        from hermes_cli.profiles import get_profile_dir
+
+        path = get_profile_dir(name) / "config.yaml"
+        data = read_yaml(path)
+        changes = config_changes(data, profile_settings=profile_settings, default_home=default_home)
+        if not changes:
+            return
+        backup(path, stamp)
+        for key, value in changes:
+            _set(data, key, value)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    return write
+
+
+@dataclass
+class Finding:
+    level: str
+    message: str
+
+
+def doctor(board: str, now: Optional[float] = None) -> list[Finding]:
+    from hermes_cli.kanban_db import board_exists
+    from hermes_cli.profiles import get_profile_dir, profile_exists
+
+    now = time.time() if now is None else now
+    out: list[Finding] = []
+    if not board_exists(board):
+        return [Finding("FAIL", f"看板 {board} 不存在；先跑 hermes teamkit init")]
+    cfg = config.load(board)
+    if cfg is None:
+        return [Finding("FAIL", f"{config.config_path(board)} 不存在；先跑 hermes teamkit init")]
+    out.append(Finding("OK", f"teamkit.yaml: owner={cfg['owner']} reviewer={cfg['reviewer']} preset={cfg['preset']}"))
+    for name in cfg["roles"]:
+        if not profile_exists(name):
+            out.append(Finding("FAIL", f"{name}: profile 不存在"))
+            continue
+        pdir = get_profile_dir(name)
+        pcfg = read_yaml(pdir / "config.yaml")
+        soul = (pdir / "SOUL.md").read_text(encoding="utf-8") if (pdir / "SOUL.md").is_file() else ""
+        problems = []
+        if not soul.strip():
+            problems.append("SOUL.md 是空的")
+        if not plugin_enabled(pcfg):
+            problems.append("沒有啟用 teamkit plugin")
+        for path, value in PROFILE_SETTINGS:
+            if _get(pcfg, path) != value:
+                problems.append(f"{'.'.join(path)}={_get(pcfg, path)!r}(建議 {value!r})")
+        if not _get(pcfg, ("model", "default")):
+            problems.append("沒有設定 model.default")
+        if not _get(pcfg, ("fallback_providers",)):
+            problems.append("沒有 fallback_providers")
+        if not (pdir / ".env").is_file():
+            problems.append("沒有 .env(profile 不讀預設 home 的 .env)")
+        level = "FAIL" if any("plugin" in p or "SOUL" in p for p in problems) else ("WARN" if problems else "OK")
+        out.append(Finding(level, f"{name}: " + ("; ".join(problems) if problems else "設定齊全")))
+    dcfg = read_yaml(get_profile_dir("default") / "config.yaml")
+    if not plugin_enabled(dcfg):
+        out.append(Finding("FAIL", "預設 home 沒有啟用 teamkit:dispatcher 端的 block 不會升級給 owner"))
+    if _get(dcfg, ("kanban", "auto_decompose")) is not False:
+        out.append(Finding("WARN", "kanban.auto_decompose 沒關：重複 block 的卡可能被自動拆給任何 profile"))
+    last = board_ops.last_tick(board)
+    if last is None:
+        out.append(Finding("WARN", f"還沒跑過 hermes teamkit tick --board {board}:閒置不會叫醒 owner"))
+    elif now - last > 2 * cfg["idle_seconds"]:
+        out.append(Finding("WARN", f"上次 tick 是 {int((now - last) / 60)} 分鐘前，排程可能停了"))
+    return out

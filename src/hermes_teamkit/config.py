@@ -1,0 +1,78 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any, Optional
+
+import yaml
+
+CREATED_BY = "teamkit"
+CONFIG_NAME = "teamkit.yaml"
+
+DEFAULTS: dict[str, Any] = {
+    "preset": "dev",
+    "roles": [],
+    "owner": None,
+    "reviewer": None,
+    "card_creators": [],
+    "require_template": False,
+    "protected_branches": ["main", "master"],
+    "idle_seconds": 1200,
+    "max_runtime_seconds": 5400,
+    "research": False,
+}
+
+
+def board_path(board: str) -> Path:
+    from hermes_cli.kanban_db import board_dir
+
+    return board_dir(board)
+
+
+def config_path(board: str) -> Path:
+    return board_path(board) / CONFIG_NAME
+
+
+def load(board: Optional[str]) -> Optional[dict[str, Any]]:
+    if not board:
+        return None
+    path = config_path(board)
+    if not path.is_file():
+        return None
+    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    if not isinstance(raw, dict):
+        return None
+    return {**DEFAULTS, **raw}
+
+
+def save(board: str, data: dict[str, Any]) -> Path:
+    path = config_path(board)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    return path
+
+
+def creators(cfg: dict[str, Any]) -> set[str]:
+    names = set(cfg.get("card_creators") or [])
+    if cfg.get("owner"):
+        names.add(cfg["owner"])
+    return names
+
+
+def current_profile() -> str:
+    from hermes_cli.profiles import get_active_profile_name
+
+    try:
+        return get_active_profile_name()
+    except Exception:
+        return "default"
+
+
+def current_board(args: Optional[dict[str, Any]] = None) -> Optional[str]:
+    if args and isinstance(args.get("board"), str) and args["board"].strip():
+        return args["board"].strip()
+    return os.environ.get("HERMES_KANBAN_BOARD") or None
+
+
+def current_task() -> Optional[str]:
+    return os.environ.get("HERMES_KANBAN_TASK") or None

@@ -1,0 +1,177 @@
+from __future__ import annotations
+
+import json
+import time
+from contextlib import closing
+from typing import Any, Optional
+
+from . import config
+
+ACTIVE = ("ready", "running", "review")
+WAITING = ("triage", "todo", "scheduled", "blocked")
+CLOSED = ("done", "archived")
+
+
+def connect(board: str):
+    from hermes_cli.kanban_db_connect import connect as kb_connect
+
+    return kb_connect(board=board)
+
+
+def _owner_card(conn, board: str, cfg: dict[str, Any], *, title: str, body: str, key: str) -> Optional[str]:
+    from hermes_cli.kanban_db import create_task
+
+    return create_task(
+        conn,
+        title=title[:200],
+        body=body,
+        assignee=cfg["owner"],
+        created_by=config.CREATED_BY,
+        idempotency_key=key,
+        max_runtime_seconds=cfg["max_runtime_seconds"],
+        board=board,
+    )
+
+
+def escalate_block(board: str, task_id: str, run_id: Optional[int], reason: Optional[str],
+                   cfg: dict[str, Any]) -> Optional[str]:
+    from hermes_cli.kanban_db import get_task
+
+    if not cfg.get("owner"):
+        return None
+    with closing(connect(board)) as conn:
+        task = get_task(conn, task_id)
+        if task is None or task.created_by == config.CREATED_BY or task.assignee == cfg["owner"]:
+            return None
+        kind = getattr(task, "block_kind", None) or "untyped"
+        open_card = conn.execute(
+            "SELECT id FROM tasks WHERE created_by=? AND idempotency_key LIKE ? "
+            "AND status NOT IN ('done','archived') LIMIT 1",
+            (config.CREATED_BY, f"teamkit-block:{task_id}:%"),
+        ).fetchone()
+        if open_card:
+            from hermes_cli.kanban_db import add_comment
+
+            add_comment(conn, open_card[0], config.CREATED_BY,
+                        f"{task_id} 又被擋住(run {run_id},kind {kind}):{reason or '(未提供)'}")
+            return open_card[0]
+        body = "\n".join([
+            f"## 目的\n處理被擋住的卡 {task_id}({task.title})。",
+            "## 已知事實",
+            f"- assignee: {task.assignee}",
+            f"- block kind: {kind}",
+            f"- run: {run_id}",
+            f"- 原因: {reason or '(未提供)'}",
+            "## 做法\n依 block kind 處理:transient 重派一次；dependency 補 parent;"
+            "capability 換人或拆掉做不到的部分;needs_input 有授權就決定並寫明，沒有就升級給指示者。",
+            f"## 完成條件\n{task_id} 已重新可推進，或已升級並說明需要的決定。",
+            "## 回報\n留言在原卡與頂層卡。",
+        ])
+        return _owner_card(conn, board, cfg, title=f"Owner: {task_id} blocked ({kind}) — {task.title}",
+                           body=body, key=f"teamkit-block:{task_id}:{run_id or 0}")
+
+
+def _counts(conn) -> dict[str, int]:
+    rows = conn.execute("SELECT status, COUNT(*) FROM tasks GROUP BY status").fetchall()
+    return {row[0]: row[1] for row in rows}
+
+
+def tick(board: str, cfg: dict[str, Any], now: Optional[float] = None) -> dict[str, Any]:
+    now = time.time() if now is None else now
+    result: dict[str, Any] = {"board": board, "action": "none"}
+    record_tick(board, now)
+    if not cfg.get("owner"):
+        result["reason"] = "no owner configured"
+        return result
+    with closing(connect(board)) as conn:
+        counts = _counts(conn)
+        result["counts"] = counts
+        if any(counts.get(s, 0) for s in ACTIVE):
+            result["reason"] = "board active"
+            return result
+        open_owner = conn.execute(
+            "SELECT id FROM tasks WHERE assignee=? AND created_by=? AND status NOT IN ('done','archived') LIMIT 1",
+            (cfg["owner"], config.CREATED_BY),
+        ).fetchone()
+        if open_owner:
+            result["reason"] = f"owner card {open_owner[0]} still open"
+            return result
+        last = conn.execute(
+            "SELECT e.id, e.created_at FROM task_events e JOIN tasks t ON t.id=e.task_id "
+            "WHERE t.created_by IS NOT ? ORDER BY e.id DESC LIMIT 1",
+            (config.CREATED_BY,),
+        ).fetchone()
+        if last is None:
+            result["reason"] = "no activity yet"
+            return result
+        key = f"teamkit-idle:{board}:{last[0]}"
+        notified = conn.execute("SELECT id FROM tasks WHERE idempotency_key=? LIMIT 1", (key,)).fetchone()
+        if notified:
+            result["reason"] = f"this idle period already handled by {notified[0]}"
+            return result
+        idle_for = now - float(last[1])
+        if idle_for < cfg["idle_seconds"]:
+            result["reason"] = f"idle {int(idle_for)}s < {cfg['idle_seconds']}s"
+            return result
+        waiting = ", ".join(f"{s}={counts[s]}" for s in WAITING if counts.get(s))
+        body = "\n".join([
+            "## 目的\n看板閒置，檢查有沒有該推進的工作。",
+            f"## 已知事實\n- 閒置 {int(idle_for)} 秒\n- 等待中: {waiting or '無'}",
+            "## 做法\n先補審查通過但還沒驗收的變更與逾時卡的交接，再推進開著的目標卡；沒有目標卡就完成本卡。",
+            "## 完成條件\n每張等待中的卡都有下一步，或已寫明為何等待。",
+            "## 回報\n完成摘要列出推進了哪些卡。",
+        ])
+        task_id = _owner_card(conn, board, cfg, title=f"Owner: board {board} is idle", body=body,
+                              key=key)
+        result.update(action="owner_card", task_id=task_id)
+        return result
+
+
+def tick_record_path(board: str):
+    return config.board_path(board) / "teamkit-tick.json"
+
+
+def record_tick(board: str, now: float) -> None:
+    path = tick_record_path(board)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"at": now}), encoding="utf-8")
+
+
+def last_tick(board: str) -> Optional[float]:
+    try:
+        return float(json.loads(tick_record_path(board).read_text(encoding="utf-8"))["at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def status(board: str, cfg: Optional[dict[str, Any]], now: Optional[float] = None) -> dict[str, Any]:
+    now = time.time() if now is None else now
+    out: dict[str, Any] = {"board": board, "configured": cfg is not None}
+    with closing(connect(board)) as conn:
+        out["counts"] = _counts(conn)
+        out["running"] = [
+            {"id": r[0], "assignee": r[1], "minutes": int((now - (r[2] or now)) / 60), "title": r[3]}
+            for r in conn.execute(
+                "SELECT id, assignee, started_at, title FROM tasks WHERE status='running' ORDER BY started_at")
+        ]
+        out["blocked"] = [
+            {"id": r[0], "assignee": r[1], "kind": r[2], "title": r[3]}
+            for r in conn.execute("SELECT id, assignee, block_kind, title FROM tasks WHERE status='blocked'")
+        ]
+        stale_review = []
+        for r in conn.execute("SELECT id, assignee, title FROM tasks WHERE status='review'"):
+            ev = conn.execute("SELECT kind, created_at FROM task_events WHERE task_id=? ORDER BY id DESC LIMIT 1",
+                              (r[0],)).fetchone()
+            if ev and now - float(ev[1]) > 1800:
+                stale_review.append({"id": r[0], "assignee": r[1], "last_event": ev[0],
+                                     "minutes": int((now - float(ev[1])) / 60), "title": r[2]})
+        out["stale_review"] = stale_review
+        if cfg is not None:
+            allowed = config.creators(cfg) | {config.CREATED_BY, "user", None}
+            out["foreign_cards"] = [
+                {"id": r[0], "created_by": r[1], "title": r[2]}
+                for r in conn.execute("SELECT id, created_by, title FROM tasks WHERE status NOT IN ('done','archived')")
+                if r[1] not in allowed
+            ]
+    out["last_tick"] = last_tick(board)
+    return out
