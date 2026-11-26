@@ -14,6 +14,7 @@ log = logging.getLogger(__name__)
 
 GIT_COMMIT = re.compile(r"(?:^|[;&|(]\s*)git\s+(?:-C\s+(\S+)\s+)?(?:-c\s+\S+\s+)*commit\b")
 CD_PREFIX = re.compile(r"^\s*cd\s+(\S+)\s*&&")
+RULES = {"kanban_create": "開卡權限", "terminal": "受保護分支 commit"}
 
 
 def _branch(path: str) -> Optional[str]:
@@ -73,10 +74,18 @@ def decide(tool_name: str, args: dict[str, Any], cfg: dict[str, Any], profile: s
 def pre_tool_call(tool_name: str = "", args: Optional[dict[str, Any]] = None, **_: Any) -> Optional[dict[str, Any]]:
     args = args if isinstance(args, dict) else {}
     try:
-        cfg = config.load(config.current_board(args))
+        board = config.current_board(args)
+        cfg = config.load(board)
         if cfg is None:
             return None
-        return decide(tool_name, args, cfg, config.current_profile())
+        profile = config.current_profile()
+        directive = decide(tool_name, args, cfg, profile)
+        if directive and directive.get("action") == "block":
+            from . import review
+
+            review.log_event(board, type="hook_block", profile=profile, rule=RULES.get(tool_name, tool_name),
+                             task=config.current_task())
+        return directive
     except Exception as exc:
         log.warning("teamkit pre_tool_call failed: %s", exc)
         return None

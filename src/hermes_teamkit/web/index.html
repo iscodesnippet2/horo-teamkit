@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teamkit 團隊</title>
+<style>
+:root{--bg:#f6f5f2;--panel:#fff;--ink:#1d1d1b;--mute:#6b6a66;--line:#e2e0da;--accent:#2f5d8a;--ok:#2e7d4f;--warn:#a8650c;--fail:#b3261e;--add:#e6f4ea;--del:#fbe9e7}
+@media (prefers-color-scheme:dark){:root{--bg:#161615;--panel:#1f1f1d;--ink:#ecebe7;--mute:#9a9893;--line:#34332f;--accent:#7fb0e0;--ok:#6cc58f;--warn:#e0a34a;--fail:#f08a80;--add:#1f3a28;--del:#41211e}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 -apple-system,"PingFang TC","Noto Sans TC",sans-serif}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:baseline;padding:16px 20px;border-bottom:1px solid var(--line);background:var(--panel)}
+header h1{font-size:18px;margin:0}
+nav button{margin-right:4px}
+main{padding:16px 20px;max-width:1400px;margin:0 auto}
+button{font:inherit;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:6px;padding:4px 10px;cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button.on{border-color:var(--accent);color:var(--accent);font-weight:600}
+input,select,textarea{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:4px 8px}
+textarea{width:100%;font-family:ui-monospace,Menlo,monospace;font-size:13px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.card h3{margin:0 0 4px;font-size:15px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.tag{font-size:11px;padding:1px 6px;border-radius:9px;border:1px solid var(--line);color:var(--mute);font-weight:400}
+.tag.owner{border-color:var(--accent);color:var(--accent)}
+.lv-OK{color:var(--ok)}.lv-WARN{color:var(--warn)}.lv-FAIL{color:var(--fail)}
+.mute{color:var(--mute)}
+.kv{display:grid;grid-template-columns:72px 1fr;gap:2px 8px;font-size:13px;margin:6px 0}
+.kv div:nth-child(odd){color:var(--mute)}
+.soulpeek{white-space:pre-wrap;font-size:12px;color:var(--mute);max-height:4.5em;overflow:hidden;border-top:1px dashed var(--line);padding-top:6px;margin-top:6px}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media (max-width:900px){.split{grid-template-columns:1fr}}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
+pre.diff{white-space:pre-wrap;font-size:12px;font-family:ui-monospace,Menlo,monospace;margin:0;padding:8px;border:1px solid var(--line);border-radius:6px;max-height:420px;overflow:auto}
+pre.diff .a{background:var(--add)}pre.diff .d{background:var(--del)}
+.item{border-left:3px solid var(--line);padding:4px 8px;margin:6px 0}
+.item.problem{border-color:var(--fail)}.item.strength{border-color:var(--ok)}
+.flag{color:var(--warn)}
+#msg{position:fixed;right:16px;bottom:16px;max-width:420px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px;display:none;white-space:pre-wrap}
+table{border-collapse:collapse;width:100%;font-size:13px}td,th{border-bottom:1px solid var(--line);padding:4px 6px;text-align:left;vertical-align:top}
+h2{font-size:16px;margin:18px 0 8px}
+</style>
+</head>
+<body>
+<header><h1 id="title">Teamkit</h1><span id="sub" class="mute"></span>
+<nav id="nav"><button data-v="team" class="on">團隊</button><button data-v="settings">設定</button><button data-v="review">360 回顧</button></nav></header>
+<main id="app"><p class="mute">載入中…</p></main>
+<div id="msg"></div>
+<script>
+const $ = (s, el=document) => el.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let S = null, view = "team", editing = null, cycle = null;
+function toast(t){const m=$("#msg");m.textContent=t;m.style.display="block";clearTimeout(toast.t);toast.t=setTimeout(()=>m.style.display="none",6000)}
+async function api(path, body){
+  const r = await fetch(path, body ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)} : {});
+  const d = await r.json(); if(!r.ok) throw new Error(d.error||r.status); return d;
+}
+async function act(path, body){try{const d=await api(path,body);toast((d.done||[JSON.stringify(d)]).join("\n"));await load();return d}catch(e){toast("失敗: "+e.message)}}
+async function load(){S = await api("/api/state"); render()}
+document.querySelectorAll("#nav button").forEach(b=>b.onclick=()=>{view=b.dataset.v;editing=null;document.querySelectorAll("#nav button").forEach(x=>x.classList.toggle("on",x===b));render()});
+function lv(m){return m.doctor?`<span class="lv-${m.doctor.level}">${m.doctor.level}</span>`:""}
+function statLine(st){if(!st)return"";const o=st.outcomes||{};
+  return `完成 ${o.completed||0} · 送審 ${o.review_requested||0} · 被退件 ${st.changes_received||0} · 退件別人 ${st.changes_given||0} · 逾時 ${o.timed_out||0} · block ${Object.values(st.block_kinds||{}).reduce((a,b)=>a+b,0)} · 被 hook 擋 ${Object.values(st.hook_blocks||{}).reduce((a,b)=>a+b,0)}`}
+function render(){
+  $("#title").textContent = "Teamkit · " + S.board;
+  if(!S.configured){$("#sub").textContent="還沒有團隊";$("#app").innerHTML=initForm();bindInit();return}
+  const fails=S.doctor.filter(f=>f.level==="FAIL").length, warns=S.doctor.filter(f=>f.level==="WARN").length;
+  $("#sub").innerHTML=`preset ${esc(S.preset)} · ${S.members.length} 人 · doctor <span class="lv-FAIL">${fails} FAIL</span> <span class="lv-WARN">${warns} WARN</span>`;
+  if(view==="team") return editing ? renderEditor() : renderTeam();
+  if(view==="settings") return renderSettings();
+  if(view==="review") return renderReview();
+}
+function initForm(){return `<div class="card"><h3>建立團隊</h3><div class="row">
+ <label>preset <select id="ipreset">${S.presets.map(p=>`<option>${p}</option>`).join("")}</select></label>
+ <label>前綴 <input id="iprefix" placeholder="lab-"></label><label>工作目錄 <input id="iwork" placeholder="~/work/lab"></label>
+ <button class="primary" id="igo">建立</button></div><p class="mute">會建立看板、profile、SOUL.md 與 teamkit.yaml;覆寫前會備份。</p></div>`}
+function bindInit(){$("#igo").onclick=()=>act("/api/init",{preset:$("#ipreset").value,prefix:$("#iprefix").value,workdir:$("#iwork").value})}
+function renderTeam(){
+  $("#app").innerHTML = `<div class="grid">${S.members.map(m=>`<div class="card">
+   <h3>${esc(m.name)} ${m.owner?'<span class="tag owner">owner</span>':""}${m.reviewer?'<span class="tag">reviewer</span>':""}${m.creator&&!m.owner?'<span class="tag">可開卡</span>':""} ${lv(m)}</h3>
+   <div class="kv"><div>模型</div><div>${esc(m.model||"未設定")}${m.provider?` <span class="mute">(${esc(m.provider)})</span>`:""}</div>
+   <div>fallback</div><div>${esc(m.fallback.join(", ")||"無")}</div>
+   <div>plugin</div><div>${m.plugin?"已啟用":'<span class="lv-FAIL">未啟用</span>'}</div>
+   <div>進行中</div><div>${m.active.length?m.active.map(a=>`${esc(a.id)} <span class="mute">${esc(a.status)}</span> ${esc(a.title)}`).join("<br>"):'<span class="mute">無</span>'}</div>
+   <div>統計</div><div class="mute">${statLine(m.stats)}</div></div>
+   ${m.doctor&&m.doctor.level!=="OK"?`<div class="lv-${m.doctor.level}" style="font-size:12px">${esc(m.doctor.message)}</div>`:""}
+   <div class="soulpeek">${esc(m.soul.slice(0,400))}</div>
+   <div class="row"><button data-edit="${esc(m.name)}">編輯 SOUL.md</button></div></div>`).join("")}</div>`;
+  document.querySelectorAll("[data-edit]").forEach(b=>b.onclick=()=>{editing=b.dataset.edit;render()});
+}
+async function feedbackFor(name){
+  if(!S.cycles.length) return '<p class="mute">還沒有 360 回顧。</p>';
+  const v = await api("/api/review?cycle="+encodeURIComponent(S.cycles[0].cycle));
+  const revs = v.reviews.filter(r=>r.subject===name);
+  const prop = v.proposals.find(p=>p.subject===name);
+  const fl = v.flags.filter(f=>f.subject===name);
+  return `<p class="mute">最近一輪 ${esc(v.cycle)}</p>${fl.map(f=>`<div class="flag">⚠ ${esc(f.message)}</div>`).join("")}
+   ${revs.map(reviewHtml).join("")||'<p class="mute">沒有對這個人的評價。</p>'}
+   ${prop?`<h3>leader 的建議</h3><p>${esc(prop.rationale)}</p><button id="useprop">把建議全文放進左邊編輯框</button>`:""}`;
+}
+function reviewHtml(r){return `<div class="card" style="margin:8px 0"><b>${esc(r.reviewer)}</b> <span class="mute">${r.reviewer===r.subject?"自評":"評 "+esc(r.subject)}</span>
+ ${r.summary?`<p>${esc(r.summary)}</p>`:""}${r.items.map(i=>`<div class="item ${i.kind}">${i.kind==="problem"?"問題":"優點"}:${esc(i.finding)}
+ <div class="mute">卡: ${esc(i.cards.join(", "))}${i.suspected_rule?` · 可能原因: ${esc(i.suspected_rule)}`:""}${i.suggestion?` · 建議: ${esc(i.suggestion)}`:""}</div></div>`).join("")}</div>`}
+async function renderEditor(){
+  const m = S.members.find(x=>x.name===editing);
+  $("#app").innerHTML = `<div class="row"><button id="back">← 回團隊</button><b>${esc(m.name)}/SOUL.md</b><span class="mute">${statLine(m.stats)}</span></div>
+  <div class="split"><div><textarea id="soul" rows="30">${esc(m.soul)}</textarea>
+  <div class="row"><button id="preview">預覽差異</button><button class="primary" id="save">存檔(先備份)</button></div><pre class="diff" id="diff" style="display:none"></pre></div>
+  <div id="fb"><p class="mute">讀取評價…</p></div></div>`;
+  $("#back").onclick=()=>{editing=null;render()};
+  $("#preview").onclick=()=>showDiff(m.soul,$("#soul").value);
+  $("#save").onclick=async()=>{showDiff(m.soul,$("#soul").value);if(confirm("寫入 "+m.name+"/SOUL.md?"))await act("/api/soul",{name:m.name,text:$("#soul").value,base_sha:m.soul_sha})};
+  $("#fb").innerHTML = await feedbackFor(m.name);
+  const u=$("#useprop"); if(u) u.onclick=async()=>{const v=await api("/api/review?cycle="+encodeURIComponent(S.cycles[0].cycle));$("#soul").value=v.proposals.find(p=>p.subject===m.name).soul;showDiff(m.soul,$("#soul").value)};
+}
+function lineDiff(a,b){const A=a.split("\n"),B=b.split("\n"),n=A.length,k=B.length,L=Array.from({length:n+1},()=>new Int32Array(k+1));
+  for(let i=n-1;i>=0;i--)for(let j=k-1;j>=0;j--)L[i][j]=A[i]===B[j]?L[i+1][j+1]+1:Math.max(L[i+1][j],L[i][j+1]);
+  const out=[];let i=0,j=0;while(i<n&&j<k){if(A[i]===B[j]){out.push([" ",A[i]]);i++;j++}else if(L[i+1][j]>=L[i][j+1])out.push(["-",A[i++]]);else out.push(["+",B[j++]])}
+  while(i<n)out.push(["-",A[i++]]);while(j<k)out.push(["+",B[j++]]);return out}
+function showDiff(a,b){const d=$("#diff");d.style.display="block";const rows=lineDiff(a,b);
+  d.innerHTML=rows.some(r=>r[0]!==" ")?rows.map(([t,l])=>`<div class="${t==="+"?"a":t==="-"?"d":""}">${t} ${esc(l)}</div>`).join(""):"沒有改動"}
+function colorDiff(t){return t.split("\n").map(l=>`<div class="${l.startsWith("+")&&!l.startsWith("+++")?"a":l.startsWith("-")&&!l.startsWith("---")?"d":""}">${esc(l)}</div>`).join("")}
+function renderSettings(){
+  const names=S.members.map(m=>m.name), opt=(v)=>names.map(n=>`<option ${n===v?"selected":""}>${esc(n)}</option>`).join("");
+  $("#app").innerHTML=`<div class="split"><div class="card"><h3>角色分工</h3>
+   <div class="row"><label>owner <select id="sowner">${opt(S.owner)}</select></label><label>reviewer <select id="srev">${opt(S.reviewer)}</select></label></div>
+   <div>可開卡:${names.map(n=>`<label style="margin-right:10px"><input type="checkbox" class="screator" value="${esc(n)}" ${S.card_creators.includes(n)?"checked":""}> ${esc(n)}</label>`).join("")}</div>
+   <div class="row"><button class="primary" id="ssave">儲存</button></div></div>
+   <div class="card"><h3>增加成員</h3><div class="row"><input id="aname" placeholder="profile 名稱"><select id="alike"><option value="">自訂(開頭自己寫)</option>${S.templates.map(t=>`<option>${esc(t)}</option>`).join("")}</select>
+   <label><input type="checkbox" id="acreator"> 可開卡</label><button class="primary" id="aadd">增加</button></div>
+   <h3>移除成員</h3><div class="row"><select id="rname">${opt()}</select><button id="rgo">從團隊移除</button></div><p class="mute">只從 teamkit.yaml 移除，profile 目錄保留。</p></div></div>
+   <h2>doctor</h2><div class="card">${S.doctor.map(f=>`<div><span class="lv-${f.level}">${f.level}</span> ${esc(f.message)}</div>`).join("")}</div>`;
+  $("#ssave").onclick=()=>act("/api/team",{owner:$("#sowner").value,reviewer:$("#srev").value,card_creators:[...document.querySelectorAll(".screator:checked")].map(x=>x.value)});
+  $("#aadd").onclick=()=>act("/api/role/add",{name:$("#aname").value,like:$("#alike").value,creator:$("#acreator").checked});
+  $("#rgo").onclick=()=>{if(confirm("把 "+$("#rname").value+" 移出團隊?"))act("/api/role/remove",{name:$("#rname").value})};
+}
+async function renderReview(){
+  cycle = cycle || (S.cycles[0]||{}).cycle;
+  $("#app").innerHTML=`<div class="row"><button class="primary" id="rstart">開始一輪 360 回顧</button>
+   <select id="rsel">${S.cycles.map(c=>`<option ${c.cycle===cycle?"selected":""}>${esc(c.cycle)}</option>`).join("")}</select>
+   <span class="mute">每人自評，並評互動最多的 3 位;leader 評所有合作過的成員。會用到模型額度。</span></div><div id="rbody"></div>`;
+  $("#rstart").onclick=async()=>{if(!confirm("開一輪 360 回顧卡?每張卡都會用模型跑一次。"))return;const d=await act("/api/review/start",{});if(d){cycle=d.cycle;render()}};
+  const sel=$("#rsel"); if(sel) sel.onchange=()=>{cycle=sel.value;render()};
+  if(!cycle){$("#rbody").innerHTML='<p class="mute">還沒有回顧。</p>';return}
+  const v=await api("/api/review?cycle="+encodeURIComponent(cycle));
+  const done=Object.values(v.tasks).filter(t=>t.status==="done").length, total=Object.keys(v.tasks).length;
+  const syn=v.tasks[v.synthesis_task]||{};
+  $("#rbody").innerHTML=`<p>進度 ${done}/${total} 張卡完成 · 彙整卡 ${esc(v.synthesis_task)} <span class="mute">${esc(syn.status)}</span></p>
+   ${syn.result?`<div class="card"><h3>leader 的彙整</h3><div style="white-space:pre-wrap">${esc(syn.result)}</div></div>`:""}
+   ${v.flags.length?`<h2>疑點</h2><div class="card">${v.flags.map(f=>`<div class="flag">⚠ ${esc(f.message)}</div>`).join("")}</div>`:""}
+   <h2>修改建議</h2>${v.proposals.length?v.proposals.map(p=>`<div class="card" style="margin:8px 0"><h3>${esc(p.subject)} ${p.applied?'<span class="tag">已套用</span>':""}${p.stale?'<span class="tag lv-WARN">SOUL 已被改過</span>':""}</h3>
+     <p style="white-space:pre-wrap">${esc(p.rationale)}</p>${p.diff?`<pre class="diff">${colorDiff(p.diff)}</pre><div class="row"><button class="primary" data-apply="${esc(p.subject)}" ${p.applied?"disabled":""}>套用</button><button data-open="${esc(p.subject)}">到編輯器調整</button></div>`:""}</div>`).join(""):'<p class="mute">還沒有建議。</p>'}
+   <h2>評價(${v.reviews.length}/${v.assignments.length})</h2>
+   <table><tr><th>評價者</th><th>對象</th><th>方向</th><th>卡</th><th>狀態</th></tr>${v.assignments.map(a=>`<tr><td>${esc(a.reviewer)}</td><td>${esc(a.subject)}</td><td>${{self:"自評",leader_to_member:"leader→成員",member_to_leader:"成員→leader",peer:"互評"}[a.kind]}${a.same_model?' <span class="flag">同模型</span>':""}</td><td>${esc(a.task_id)}</td><td>${esc((v.tasks[a.task_id]||{}).status)}</td></tr>`).join("")}</table>
+   ${v.reviews.map(reviewHtml).join("")}`;
+  document.querySelectorAll("[data-apply]").forEach(b=>b.onclick=async()=>{if(confirm("套用到 "+b.dataset.apply+"/SOUL.md?(先備份)")){await act("/api/review/apply",{cycle,subject:b.dataset.apply})}});
+  document.querySelectorAll("[data-open]").forEach(b=>b.onclick=()=>{view="team";editing=b.dataset.open;document.querySelectorAll("#nav button").forEach(x=>x.classList.toggle("on",x.dataset.v==="team"));render()});
+}
+load().catch(e=>{$("#app").innerHTML=`<p class="lv-FAIL">${esc(e.message)}</p>`});
+</script>
+</body>
+</html>

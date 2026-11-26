@@ -18,6 +18,7 @@ def test_every_role_renders(preset):
     owner = setup.render_soul(preset, spec["owner"], "x-owner", "brd", "x-owner", ["x-owner"])
     assert ("## 路徑與關卡" in owner) == spec["research"]
     assert owner.index("## 界線") > owner.index("## 推進與例外")
+    assert "不跑測試" not in owner and "重跑" in owner
 
 
 def test_init_applies_then_is_idempotent():
@@ -32,6 +33,8 @@ def test_init_applies_then_is_idempotent():
     assert cfg["owner"] == f"{prefix}orchestrator" and cfg["reviewer"] == f"{prefix}reviewer"
     pcfg = yaml.safe_load((get_profile_dir(f"{prefix}developer") / "config.yaml").read_text())
     assert pcfg["agent"]["max_turns"] == 250 and "teamkit" in pcfg["plugins"]["enabled"]
+    assert pcfg["_config_version"] >= 12
+    assert (get_profile_dir(f"{prefix}reviewer") / "skills" / "devops" / "sdlc-review" / "SKILL.md").is_file()
     dcfg = yaml.safe_load((get_profile_dir("default") / "config.yaml").read_text())
     assert dcfg["kanban"]["auto_decompose"] is False
 

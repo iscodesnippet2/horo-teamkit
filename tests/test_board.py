@@ -58,3 +58,19 @@ def test_status_flags_foreign_cards(board, cfg):
     data = board_ops.status(board, cfg)
     assert [c["title"] for c in data["foreign_cards"]] == ["self-made"]
     assert data["last_tick"] is None
+
+
+def test_tick_escalates_card_blocked_after_crash(board, cfg):
+    tid = _task(board)
+    with closing(board_ops.connect(board)) as conn:
+        with conn:
+            conn.execute("INSERT INTO task_runs (task_id, profile, status, started_at, outcome) "
+                         "VALUES (?, 't-worker', 'crashed', ?, 'crashed')", (tid, int(time.time())))
+            conn.execute("UPDATE tasks SET status='blocked', last_failure_error='exit 1' WHERE id=?", (tid,))
+    woke = board_ops.tick(board, cfg)
+    assert woke["action"] == "owner_card" and len(woke["task_ids"]) == 1
+    with closing(board_ops.connect(board)) as conn:
+        assert "crashed" in get_task(conn, woke["task_ids"][0]).body
+        complete_task(conn, woke["task_ids"][0], result="fixed env")
+    assert board_ops.tick(board, cfg)["action"] == "none"
+    assert len(_owner_cards(board)) == 1

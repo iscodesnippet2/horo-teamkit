@@ -16,9 +16,13 @@ PLUGIN = "teamkit"
 
 PRESETS: dict[str, dict[str, Any]] = {
     "dev": {"owner": "orchestrator", "reviewer": "reviewer",
-            "roles": ["orchestrator", "architect", "developer", "reviewer", "qa", "ops"], "research": False},
+            "roles": ["orchestrator", "architect", "developer", "reviewer", "qa", "ops"], "research": False,
+            "merge": True},
     "research": {"owner": "pi", "reviewer": "critic",
-                 "roles": ["pi", "analyst", "engineer", "explorer", "critic", "replicator"], "research": True},
+                 "roles": ["pi", "analyst", "engineer", "explorer", "critic", "replicator"], "research": True,
+                 "merge": True},
+    "trio": {"owner": "planner", "reviewer": "verifier", "roles": ["planner", "coder", "verifier"], "research": False,
+             "merge": False},
 }
 
 PROFILE_SETTINGS: tuple[tuple[tuple[str, ...], Any], ...] = (
@@ -34,12 +38,15 @@ def _template(*parts: str) -> str:
 
 
 PLACEHOLDER = "TODO:"
+MERGE_RULE = "改程式的卡用 `workspace=worktree`,後面串一張合併卡，需要這個改動的後續卡串在合併卡後。"
+DIR_RULE = "改程式的卡用 `workspace=dir:<看板工作目錄>`,同一個目錄的卡依序串起來，不平行。"
 
 
 def render_soul(preset: str, role: Optional[str], name: str, board: str, owner: str, creators: list[str]) -> str:
     spec = PRESETS[preset]
     research = spec["research"]
-    fields = {"name": name, "board": board, "owner": owner, "creators": "、".join(f"`{c}`" for c in creators)}
+    fields = {"name": name, "board": board, "owner": owner, "creators": "、".join(f"`{c}`" for c in creators),
+              "workspace_rule": MERGE_RULE if spec.get("merge") else DIR_RULE}
     if role == spec["owner"]:
         text = _template("owner.md").format(**fields)
         if research:
@@ -146,9 +153,9 @@ def plan_init(board: str, preset: str, prefix: str, workdir: Optional[str], *, f
     for role, name in names.items():
         if not profile_exists(name):
             def make_profile(name: str = name) -> None:
-                from hermes_cli.profiles import create_profile
+                from hermes_cli.profiles import create_profile, seed_profile_skills
 
-                create_profile(name, no_alias=True)
+                seed_profile_skills(create_profile(name, no_alias=True), quiet=True)
             plan.add(f"建立 profile {name}", make_profile)
         pdir = get_profile_dir(name)
         soul_path = pdir / "SOUL.md"
@@ -206,9 +213,9 @@ def plan_add_role(board: str, name: str, like: Optional[str] = None, *, creator:
     plan = Plan()
     if not profile_exists(name):
         def make_profile() -> None:
-            from hermes_cli.profiles import create_profile
+            from hermes_cli.profiles import create_profile, seed_profile_skills
 
-            create_profile(name, no_alias=True)
+            seed_profile_skills(create_profile(name, no_alias=True), quiet=True)
         plan.add(f"建立 profile {name}", make_profile)
     soul_path = get_profile_dir(name) / "SOUL.md"
     soul = render_soul(cfg["preset"], like, name, board, cfg["owner"], creators)
@@ -245,6 +252,10 @@ def _config_writer(name: str, stamp: str, *, profile_settings: bool, default_hom
         if not changes:
             return
         backup(path, stamp)
+        if "_config_version" not in data:
+            from hermes_cli.config import DEFAULT_CONFIG
+
+            data["_config_version"] = DEFAULT_CONFIG["_config_version"]
         for key, value in changes:
             _set(data, key, value)
         path.parent.mkdir(parents=True, exist_ok=True)

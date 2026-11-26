@@ -76,12 +76,39 @@ def _counts(conn) -> dict[str, int]:
     return {row[0]: row[1] for row in rows}
 
 
+FAILED = ("crashed", "gave_up", "timed_out")
+
+
+def _failed(conn, owner: str) -> list[tuple]:
+    rows = conn.execute(
+        "SELECT t.id, r.id, r.outcome, t.last_failure_error FROM tasks t "
+        "JOIN task_runs r ON r.id = (SELECT MAX(id) FROM task_runs WHERE task_id=t.id) "
+        "WHERE t.status='blocked' AND (t.created_by IS NULL OR t.created_by != ?) AND t.assignee != ? "
+        f"AND r.outcome IN ({','.join('?' * len(FAILED))})",
+        (config.CREATED_BY, owner, *FAILED),
+    ).fetchall()
+    return [r for r in rows if not conn.execute(
+        "SELECT 1 FROM tasks WHERE created_by=? AND (idempotency_key=? OR "
+        "(idempotency_key LIKE ? AND status NOT IN ('done','archived'))) LIMIT 1",
+        (config.CREATED_BY, f"teamkit-block:{r[0]}:{r[1]}", f"teamkit-block:{r[0]}:%"),
+    ).fetchone()]
+
+
 def tick(board: str, cfg: dict[str, Any], now: Optional[float] = None) -> dict[str, Any]:
     now = time.time() if now is None else now
     result: dict[str, Any] = {"board": board, "action": "none"}
     record_tick(board, now)
     if not cfg.get("owner"):
         result["reason"] = "no owner configured"
+        return result
+    with closing(connect(board)) as conn:
+        failed = _failed(conn, cfg["owner"])
+    if failed:
+        cards = [escalate_block(board, task_id, run_id,
+                                f"worker {outcome} 後被 dispatcher 擋下；先看 `hermes kanban log {task_id}` 與該 "
+                                f"profile 的 logs/managed-worker.log。最後錯誤:{(error or '(無)')[:300]}", cfg)
+                 for task_id, run_id, outcome, error in failed]
+        result.update(action="owner_card", task_ids=[c for c in cards if c])
         return result
     with closing(connect(board)) as conn:
         counts = _counts(conn)

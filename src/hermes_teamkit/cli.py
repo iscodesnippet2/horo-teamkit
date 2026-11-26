@@ -6,7 +6,7 @@ import sys
 import time
 
 from . import board as board_ops
-from . import config, setup
+from . import config, review, setup
 
 
 def setup_parser(parser: argparse.ArgumentParser) -> None:
@@ -38,6 +38,26 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
 
     tick = sub.add_parser("tick", help="看板閒置時開 owner 卡；交給 cron 或 launchd 定時跑")
     tick.add_argument("--board", required=True)
+
+    ui = sub.add_parser("ui", help="本機網頁：團隊總覽、SOUL 編輯、360 回顧")
+    ui.add_argument("--board", required=True)
+    ui.add_argument("--host", default="127.0.0.1")
+    ui.add_argument("--port", type=int, default=8765)
+
+    rv = sub.add_parser("review", help="360 回顧")
+    rv_sub = rv.add_subparsers(dest="review_command", required=True)
+    start = rv_sub.add_parser("start", help="開一輪回顧卡(會用模型跑)")
+    start.add_argument("--board", required=True)
+    start.add_argument("--peers", type=int, default=3, help="每人最多評幾位合作者")
+    show = rv_sub.add_parser("show", help="看一輪回顧的進度、疑點與建議")
+    show.add_argument("--board", required=True)
+    show.add_argument("--cycle", help="預設最近一輪")
+    show.add_argument("--json", action="store_true")
+    apply = rv_sub.add_parser("apply", help="套用 leader 對某位成員的 SOUL 建議(先備份)")
+    apply.add_argument("--board", required=True)
+    apply.add_argument("--cycle", required=True)
+    apply.add_argument("--subject", required=True)
+    apply.add_argument("--force", action="store_true", help="SOUL 在建議之後被改過也照樣套用")
 
 
 def handle(args: argparse.Namespace) -> int:
@@ -71,7 +91,52 @@ def handle(args: argparse.Namespace) -> int:
             return 1
         print(json.dumps(board_ops.tick(args.board, cfg), ensure_ascii=False))
         return 0
+    if command == "ui":
+        from . import web
+
+        web.serve(args.board, args.host, args.port)
+        return 0
+    if command == "review":
+        try:
+            return _review(args)
+        except ValueError as exc:
+            print(f"teamkit: {exc}", file=sys.stderr)
+            return 2
     return 2
+
+
+def _review(args: argparse.Namespace) -> int:
+    if args.review_command == "start":
+        cfg = config.load(args.board)
+        if cfg is None:
+            raise ValueError(f"{args.board} 沒有 teamkit.yaml")
+        meta = review.start_cycle(args.board, cfg, peers=args.peers)
+        print(f"{meta['cycle']}: 開了 {len(meta['assignments'])} 張評價卡，彙整卡 {meta['synthesis_task']}")
+        for a in meta["assignments"]:
+            print(f"  {a['task_id']} {a['reviewer']} → {a['subject']} ({a['kind']}{', 同模型' if a['same_model'] else ''})")
+        return 0
+    if args.review_command == "apply":
+        record = review.apply(args.board, args.cycle, args.subject, force=args.force)
+        print(f"{record['subject']}/SOUL.md 已套用 {record['cycle']} 的建議(舊版已備份)")
+        return 0
+    cycle = args.cycle or next((c["cycle"] for c in review.list_cycles(args.board)), None)
+    if cycle is None:
+        raise ValueError("還沒有回顧")
+    view = review.cycle_view(args.board, cycle)
+    if args.json:
+        print(json.dumps(view, ensure_ascii=False, indent=2))
+        return 0
+    done = sum(1 for t in view["tasks"].values() if t["status"] == "done")
+    print(f"== {cycle}: {done}/{len(view['tasks'])} 張卡完成 ==")
+    for f in view["flags"]:
+        print(f"  ⚠ {f['message']}")
+    for r in view["reviews"]:
+        kinds = [i["kind"] for i in r["items"]]
+        print(f"  {r['reviewer']} → {r['subject']}: 優點 {kinds.count('strength')} 問題 {kinds.count('problem')}")
+    for p in view["proposals"]:
+        state = "已套用" if p.get("applied") else ("SOUL 已被改過" if p.get("stale") else "待決定")
+        print(f"\n[建議] {p['subject']}({state})\n{p['rationale']}\n{p['diff']}")
+    return 0
 
 
 def _init(args: argparse.Namespace) -> int:
@@ -108,6 +173,7 @@ def render_status(data: dict) -> str:
         lines.append("  (沒有 teamkit.yaml)")
     else:
         lines.append(f"  owner={data['owner']}  reviewer={data['reviewer']}  可開卡: {', '.join(data['card_creators'])}")
+        lines.append(f"  成員: {', '.join(data['roles'])}")
     counts = data["counts"]
     lines.append("  " + "  ".join(f"{k}={v}" for k, v in sorted(counts.items())) if counts else "  (沒有卡)")
     for title, key, fmt in (

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from . import board as board_ops
-from . import config
+from . import config, review
 
 SECTIONS = (("purpose", "目的"), ("facts", "已知事實"), ("steps", "做法"), ("done_when", "完成條件"),
             ("report", "回報"))
@@ -174,6 +174,48 @@ def team_status(args: dict[str, Any], **_: Any) -> str:
     return _ok(**board_ops.status(name, cfg))
 
 
+def _cycle_args(args: dict[str, Any]) -> tuple[Optional[str], Optional[dict[str, Any]], str]:
+    name, cfg = _board_cfg(args)
+    return name, cfg, str(args.get("cycle") or "").strip()
+
+
+def review_submit(args: dict[str, Any], **_: Any) -> str:
+    name, cfg, cycle = _cycle_args(args)
+    if cfg is None:
+        return _err(f"看板 {name!r} 沒有 teamkit 設定")
+    try:
+        record = review.submit(name, cycle, config.current_profile(), str(args.get("subject") or ""),
+                               list(args.get("items") or []), str(args.get("summary") or ""))
+    except ValueError as exc:
+        return _err(str(exc))
+    kinds = [i["kind"] for i in record["items"]]
+    return _ok(strengths=kinds.count("strength"), problems=kinds.count("problem"))
+
+
+def review_bundle(args: dict[str, Any], **_: Any) -> str:
+    name, cfg, cycle = _cycle_args(args)
+    if cfg is None:
+        return _err(f"看板 {name!r} 沒有 teamkit 設定")
+    if config.current_profile() != cfg.get("owner"):
+        return _err("只有 owner 能讀全部評價")
+    try:
+        return _ok(**review.bundle(name, cycle))
+    except ValueError as exc:
+        return _err(str(exc))
+
+
+def review_propose(args: dict[str, Any], **_: Any) -> str:
+    name, cfg, cycle = _cycle_args(args)
+    if cfg is None:
+        return _err(f"看板 {name!r} 沒有 teamkit 設定")
+    try:
+        record = review.propose(name, cycle, str(args.get("subject") or ""), str(args.get("soul") or ""),
+                                str(args.get("rationale") or ""), config.current_profile())
+    except ValueError as exc:
+        return _err(str(exc))
+    return _ok(subject=record["subject"], note="已寫入建議；要由指示者在 teamkit ui 或 CLI 套用")
+
+
 def _p(type_: str, description: str) -> dict[str, Any]:
     return {"type": type_, "description": description}
 
@@ -228,6 +270,39 @@ SCHEMAS: dict[str, dict[str, Any]] = {
         "description": "看板一覽：各狀態數量、執行中、被擋住、久停在 review、非授權者開的卡、tick 時間。",
         "parameters": {"type": "object", "properties": {"board": BOARD}, "required": []},
     },
+    "teamkit_review_submit": {
+        "name": "teamkit_review_submit",
+        "description": "交出 360 回顧卡上分配給你的評價。每條都要引用卡號；問題要附建議的改法。",
+        "parameters": {"type": "object", "properties": {
+            "board": BOARD,
+            "cycle": _p("string", "回顧輪次，例如 R20261125-101500"),
+            "subject": _p("string", "被評價的 profile;自評填自己"),
+            "summary": _p("string", "一兩句總評"),
+            "items": {"type": "array", "items": {"type": "object", "properties": {
+                "kind": {"type": "string", "enum": ["strength", "problem"]},
+                "finding": _p("string", "具體發生了什麼"),
+                "cards": {"type": "array", "items": {"type": "string"}, "description": "證據卡號"},
+                "suspected_rule": _p("string", "可能是 SOUL.md 哪一句或缺了哪一句造成的"),
+                "suggestion": _p("string", "建議的改法;problem 必填"),
+            }, "required": ["kind", "finding", "cards"]}},
+        }, "required": ["cycle", "subject", "items"]},
+    },
+    "teamkit_review_bundle": {
+        "name": "teamkit_review_bundle",
+        "description": "owner 彙整用：回傳一輪 360 回顧的全部評價、客觀數據與疑點(評價與數據不符、同模型互評、缺交)。",
+        "parameters": {"type": "object", "properties": {"board": BOARD, "cycle": _p("string", "回顧輪次")},
+                       "required": ["cycle"]},
+    },
+    "teamkit_review_propose": {
+        "name": "teamkit_review_propose",
+        "description": "owner 彙整用：對一位成員提出 SOUL.md 修改建議(放修改後全文)。subject=team 是團隊層級建議，soul 留空。只寫入建議，由指示者決定是否套用。",
+        "parameters": {"type": "object", "properties": {
+            "board": BOARD, "cycle": _p("string", "回顧輪次"),
+            "subject": _p("string", "成員 profile 或 team"),
+            "soul": _p("string", "修改後的完整 SOUL.md"),
+            "rationale": _p("string", "逐條寫依據的卡號與評價來源"),
+        }, "required": ["cycle", "subject", "rationale"]},
+    },
 }
 
 HANDLERS = {
@@ -235,4 +310,7 @@ HANDLERS = {
     "teamkit_ledger_add": ledger_add,
     "teamkit_ledger_query": ledger_query,
     "teamkit_status": team_status,
+    "teamkit_review_submit": review_submit,
+    "teamkit_review_bundle": review_bundle,
+    "teamkit_review_propose": review_propose,
 }

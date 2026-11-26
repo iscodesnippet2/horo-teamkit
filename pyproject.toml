@@ -18,4 +18,4 @@ teamkit = "hermes_teamkit"
 where = ["src"]
 
 [tool.setuptools.package-data]
-hermes_teamkit = ["templates/*/*.md", "templates/*.md", "skills/*/SKILL.md"]
+hermes_teamkit = ["templates/*/*.md", "templates/*.md", "skills/*/SKILL.md", "web/*.html"]
