@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
+import re
 import time
 from collections import Counter, defaultdict
 from contextlib import closing
@@ -108,6 +110,35 @@ def stats(board: str, roles: list[str], since: float = 0) -> dict[str, dict[str,
     return out
 
 
+def workspace_metrics(path: str) -> dict[str, int]:
+    root = Path(path)
+    tests = source = 0
+    for file in root.rglob("*.py"):
+        if any(part.startswith(".") or part in ("venv", "node_modules", "__pycache__") for part in file.parts[len(root.parts):]):
+            continue
+        text = file.read_text(encoding="utf-8", errors="replace")
+        if file.name.startswith("test") or "tests" in file.parts[len(root.parts):]:
+            tests += len(re.findall(r"^\s*(?:async\s+)?def test_", text, re.M))
+        else:
+            source += sum(1 for line in text.splitlines() if line.strip() and not line.strip().startswith("#"))
+    return {"test_functions": tests, "source_lines": source}
+
+
+def card_metrics(board: str, since: float = 0) -> dict[str, Any]:
+    with closing(board_ops.connect(board)) as conn:
+        cards = work_cards(conn, since)
+        rows = conn.execute(
+            f"SELECT id, workspace_kind, workspace_path FROM tasks WHERE id IN ({','.join('?' * len(cards))})",
+            list(cards)).fetchall() if cards else []
+    out: dict[str, Any] = {"cards": {}, "workspaces": {}}
+    for task_id, kind, path in rows:
+        out["cards"][task_id] = {"created_by": cards[task_id]["created_by"], "assignee": cards[task_id]["assignee"],
+                                 "workspace": path if kind in ("dir", "worktree") else None}
+        if kind in ("dir", "worktree") and path and path not in out["workspaces"] and Path(path).is_dir():
+            out["workspaces"][path] = workspace_metrics(path)
+    return out
+
+
 def interactions(board: str, roles: list[str], since: float = 0) -> dict[tuple[str, str], dict[str, Any]]:
     pairs: dict[tuple[str, str], dict[str, Any]] = defaultdict(lambda: {"weight": 0, "cards": set(), "kinds": set()})
     members = set(roles)
@@ -198,7 +229,8 @@ FOCUS = {
 
 
 def card_body(cycle: str, reviewer: str, subject: str, kind: str, pair: Optional[dict[str, Any]],
-              subject_stats: dict[str, Any], cards: dict[str, dict[str, Any]], same_model: bool) -> str:
+              subject_stats: dict[str, Any], cards: dict[str, dict[str, Any]], same_model: bool,
+              metrics: Optional[dict[str, Any]] = None) -> str:
     who = "你自己" if kind == "self" else subject
     evidence = (pair or {}).get("cards") if kind != "self" else subject_stats.get("cards")
     lines = [f"- {cid} {cards[cid]['title']}" for cid in (evidence or []) if cid in cards]
@@ -211,6 +243,14 @@ def card_body(cycle: str, reviewer: str, subject: str, kind: str, pair: Optional
                            ("outcomes", "changes_received", "changes_given", "approved_given",
                             "block_kinds", "hook_blocks")}, ensure_ascii=False),
     ]
+    metrics = metrics or {"cards": {}, "workspaces": {}}
+    mine = {cid: m for cid, m in metrics["cards"].items() if subject in (m["created_by"], m["assignee"])}
+    if mine:
+        facts.append("- 品質數據(teamkit 量的，數字本身不代表好壞，要對照卡片判斷):")
+        for path in sorted({m["workspace"] for m in mine.values() if m["workspace"]}):
+            w = metrics["workspaces"].get(path)
+            if w:
+                facts.append(f"  - 工作目錄 {path}:測試函式 {w['test_functions']} 個，程式 {w['source_lines']} 行")
     if same_model:
         facts.append(f"- 注意：{SAME_MODEL_NOTE}。")
     if kind == "self":
@@ -270,6 +310,7 @@ def start_cycle(board: str, cfg: dict[str, Any], *, peers: int = 3, now: Optiona
     pairs = interactions(board, roles, since)
     numbers = stats(board, roles, since)
     models = _models(roles)
+    metrics = card_metrics(board, since)
     assignments = assign(roles, owner, pairs, peers)
     with closing(board_ops.connect(board)) as conn:
         cards = work_cards(conn, since)
@@ -282,7 +323,7 @@ def start_cycle(board: str, cfg: dict[str, Any], *, peers: int = 3, now: Optiona
             task_id = create_task(
                 conn, title=title, assignee=reviewer, created_by=config.CREATED_BY,
                 body=card_body(cycle, reviewer, subject, kind, pairs.get(tuple(sorted((reviewer, subject)))),
-                               numbers.get(subject, {}), cards, bool(same)),
+                               numbers.get(subject, {}), cards, bool(same), metrics),
                 idempotency_key=f"teamkit-360:{cycle}:{reviewer}:{subject}",
                 max_runtime_seconds=cfg["max_runtime_seconds"], board=board,
             )
@@ -295,7 +336,7 @@ def start_cycle(board: str, cfg: dict[str, Any], *, peers: int = 3, now: Optiona
             max_runtime_seconds=cfg["max_runtime_seconds"], board=board,
         )
     meta = {"cycle": cycle, "board": board, "started_at": now, "since": since, "owner": owner, "roles": roles,
-            "models": models, "assignments": assignments, "synthesis_task": synthesis, "stats": numbers,
+            "models": models, "assignments": assignments, "synthesis_task": synthesis, "stats": numbers, "metrics": metrics,
             "interactions": [{"pair": list(k), **v} for k, v in pairs.items()]}
     path = cycle_dir(board, cycle)
     (path / "reviews").mkdir(parents=True, exist_ok=True)
@@ -410,13 +451,30 @@ def flags(board: str, meta: dict[str, Any], reviews: list[dict[str, Any]]) -> li
     return out
 
 
+def metric_flags(board: str, meta: dict[str, Any]) -> list[dict[str, Any]]:
+    metrics = meta.get("metrics") or {"cards": {}, "workspaces": {}}
+    out = []
+    earlier = [c for c in list_cycles(board) if c["started_at"] < meta["started_at"]]
+    before = (earlier[0].get("metrics") or {}).get("workspaces", {}) if earlier else {}
+    for path, w in metrics["workspaces"].items():
+        old = before.get(path)
+        if old and w["test_functions"] < old["test_functions"]:
+            out.append({"type": "metric", "subject": None,
+                        "message": f"{path} 的測試函式從 {old['test_functions']} 個減到 {w['test_functions']} 個"})
+        if w["source_lines"] and w["test_functions"] * 100 < w["source_lines"] * 2:
+            out.append({"type": "metric", "subject": None,
+                        "message": f"{path} 每百行程式不到 2 個測試函式({w['test_functions']}/{w['source_lines']} 行)"})
+    return out
+
+
 def bundle(board: str, cycle: str) -> dict[str, Any]:
     meta = load_cycle(board, cycle)
     if meta is None:
         raise ValueError(f"找不到回顧 {cycle}")
     reviews = read_reviews(board, cycle)
     return {"cycle": cycle, "owner": meta["owner"], "roles": meta["roles"], "models": meta["models"],
-            "stats": meta["stats"], "reviews": reviews, "flags": flags(board, meta, reviews)}
+            "stats": meta["stats"], "metrics": meta.get("metrics"), "reviews": reviews,
+            "flags": flags(board, meta, reviews) + metric_flags(board, meta)}
 
 
 def soul_path(name: str) -> Path:
@@ -438,6 +496,11 @@ def proposal_path(board: str, cycle: str, subject: str) -> Path:
     return cycle_dir(board, cycle) / "proposals" / f"{subject}.json"
 
 
+def rewritten_lines(old: str, new: str) -> int:
+    matcher = difflib.SequenceMatcher(None, old.splitlines(), new.splitlines(), autojunk=False)
+    return sum(i2 - i1 for tag, i1, i2, _, _ in matcher.get_opcodes() if tag in ("replace", "delete"))
+
+
 def propose(board: str, cycle: str, subject: str, soul: str, rationale: str, author: str) -> dict[str, Any]:
     meta = load_cycle(board, cycle)
     if meta is None:
@@ -451,7 +514,8 @@ def propose(board: str, cycle: str, subject: str, soul: str, rationale: str, aut
             raise ValueError(f"{subject} 不是這個團隊的成員")
         if not soul.strip():
             raise ValueError("soul 要放修改後的完整 SOUL.md")
-    record = {"cycle": cycle, "subject": subject, "soul": soul if subject != "team" else "",
+    rewritten = 0 if subject == "team" else rewritten_lines(read_soul(subject), soul)
+    record = {"cycle": cycle, "subject": subject, "soul": soul if subject != "team" else "", "rewritten": rewritten,
               "base_sha": sha(read_soul(subject)) if subject != "team" else None,
               "rationale": rationale.strip(), "author": author, "at": time.time(), "applied": None}
     path = proposal_path(board, cycle, subject)
@@ -494,8 +558,6 @@ def apply(board: str, cycle: str, subject: str, *, force: bool = False) -> dict[
 
 
 def cycle_view(board: str, cycle: str) -> dict[str, Any]:
-    import difflib
-
     data = bundle(board, cycle)
     meta = load_cycle(board, cycle)
     proposals = []

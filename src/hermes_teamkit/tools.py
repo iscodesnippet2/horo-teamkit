@@ -213,7 +213,11 @@ def review_propose(args: dict[str, Any], **_: Any) -> str:
                                 str(args.get("rationale") or ""), config.current_profile())
     except ValueError as exc:
         return _err(str(exc))
-    return _ok(subject=record["subject"], note="已寫入建議；要由指示者在 teamkit ui 或 CLI 套用")
+    note = "已寫入建議；要由指示者在 teamkit ui 或 CLI 套用"
+    if record.get("rewritten"):
+        note += (f"。這份建議改寫或刪掉了 {record['rewritten']} 行原有句子；rationale 沒提到的行請還原後重新送出"
+                 "(只換字面、字體或標點的也要還原)")
+    return _ok(subject=record["subject"], rewritten=record.get("rewritten", 0), note=note)
 
 
 def _p(type_: str, description: str) -> dict[str, Any]:

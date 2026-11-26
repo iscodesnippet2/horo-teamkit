@@ -11,6 +11,9 @@ hermes teamkit init --board lab --preset research --prefix lab- --workdir ~/work
 hermes teamkit init --board lab --preset research --prefix lab- --workdir ~/work/lab --yes
 ```
 
+- **不要用 `pip install -e`,也不要把套件放在 `~/Documents`、`~/Desktop`、`~/Downloads`**:launchd 啟動的 gateway 被 macOS 隱私權限擋住讀不到這些目錄，plugin 會靜默載入失敗(log 出現 `No module named 'hermes_teamkit'`)。
+- **安裝或升級後一定要重啟 gateway**:沒重啟的話，之後派出的 worker 會找不到 teamkit 工具。
+
 `init` 預設只列出計畫，加 `--yes` 才會寫入。它會做這些事:
 
 - 建立看板。
@@ -25,7 +28,7 @@ hermes teamkit init --board lab --preset research --prefix lab- --workdir ~/work
 
 1. 每個 profile 自己設定 `model`、`fallback_providers` 和 `.env`。profile 不會讀預設 home 的 `.env`。
 2. 跑 `hermes teamkit doctor --board lab`,把 FAIL 都處理掉。
-3. 定時跑 `hermes teamkit tick --board lab`,例如每 5 分鐘一次的 crontab。
+3. 定時跑 `hermes teamkit tick --board lab`,例如每 5 分鐘一次的 crontab。閒置叫醒 owner、worker 崩潰後的升級都靠它。
 4. 重啟 gateway,讓 dispatcher 載入 teamkit。
 
 ## 預設角色
@@ -34,6 +37,7 @@ hermes teamkit init --board lab --preset research --prefix lab- --workdir ~/work
 |---|---|---|---|
 | `dev` | orchestrator | reviewer | architect、developer、qa、ops |
 | `research` | pi | critic | analyst、engineer、explorer、replicator |
+| `trio` | planner | verifier | coder |
 
 ## 增加角色
 
@@ -62,6 +66,7 @@ SOUL 不寫死「誰能開卡」,而是請 agent 看 `hermes teamkit status` 第
 | 開卡要用範本 | `require_template: true` 時，`kanban_create` 一律擋下，改用 `teamkit_open_card` |
 | 不能直接 commit 到受保護分支 | 偵測 `terminal` 指令中的 `git commit`,分支在 `protected_branches` 裡就擋下 |
 | 卡片被擋住要升級給 owner | 觸發 `kanban_task_blocked` 時開 owner 卡;同一張卡已有未結的 owner 卡時，改成在那張卡留言 |
+| worker 崩潰要升級給 owner | `tick` 發現卡片在 crashed、gave_up 或 timed_out 後被 dispatcher 擋下時開 owner 卡 |
 | 看板閒置要叫醒 owner | `tick` 在沒有 ready、running、review 的卡，且閒置超過 `idle_seconds` 時開 owner 卡，每段閒置期只開一次 |
 
 ## 工具
@@ -69,6 +74,20 @@ SOUL 不寫死「誰能開卡」,而是請 agent 看 `hermes teamkit status` 第
 - `teamkit_open_card`:用五段格式開卡。`kind=path` 時，必須先寫好判定條件才能開。
 - `teamkit_ledger_add`、`teamkit_ledger_query`:研究帳本。每個主張都要附證據檔並記下 sha256;重現者不能是原作者。查詢時會重新核對 hash。
 - `teamkit_status`:看板一覽，與 `hermes teamkit status` 相同。
+
+## 網頁與 360 回顧
+
+```bash
+hermes teamkit ui --board lab                 # http://127.0.0.1:8765:團隊總覽、SOUL 編輯、回顧
+hermes teamkit review start --board lab       # 每人自評並互評合作者，owner 再彙整成 SOUL 修改建議
+hermes teamkit review show --board lab
+hermes teamkit review apply --board lab --cycle <輪次> --subject <profile>
+```
+
+- 每條評價都要引用卡號，否則送不出去。teamkit 會附上客觀數據(退件、崩潰、被 hook 擋下的次數，工作目錄的測試函式數與程式行數)，評價跟數據不符時標成疑點。
+- 疑點也包含：測試函式比上一輪少、每百行程式不到 2 個測試函式。
+- 修改建議只會寫入，不會自動套用。建議改寫或刪掉原有句子時，網頁會標出行數，方便看出有沒有多改。
+- 實測的限制：結果有過關時，評審抓不太到品質下滑(例如測試偏少、完成條件模糊)。數據只是提醒，最後仍要人看。
 
 ## Skill
 

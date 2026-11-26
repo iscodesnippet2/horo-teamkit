@@ -117,3 +117,38 @@ def test_hook_block_is_logged(team, as_profile, monkeypatch):
 def test_synthesis_asks_for_same_language_and_no_bloat():
     body = review.synthesis_body("R1", "t-owner")
     assert "原 SOUL.md 的語言" in body and "只寫一處" in body
+
+
+def test_propose_counts_rewritten_lines(team, as_profile):
+    board, cfg = team
+    _work(board, "a")
+    cycle = review.start_cycle(board, cfg)["cycle"]
+    as_profile("t-owner")
+    added = json.loads(tools.review_propose({"board": board, "cycle": cycle, "subject": "t-coder",
+                                             "soul": "你是 t-coder。\n送審前跑全部測試。\n", "rationale": "卡 a"}))
+    assert added["rewritten"] == 0
+    changed = json.loads(tools.review_propose({"board": board, "cycle": cycle, "subject": "t-coder",
+                                               "soul": "你是 t-coder 。\n", "rationale": "卡 a"}))
+    assert changed["rewritten"] == 1 and "還原" in changed["note"]
+
+
+def test_metrics_reach_review_cards_and_flags(team):
+    from hermes_cli.kanban_db import create_task, get_task
+
+    board, cfg = team
+    work = config.board_path(board) / "work"
+    (work / "tests").mkdir(parents=True)
+    (work / "lib.py").write_text("\n".join(f"x{i} = {i}" for i in range(200)), encoding="utf-8")
+    (work / "tests" / "test_lib.py").write_text("def test_a():\n    pass\n", encoding="utf-8")
+    with closing(board_ops.connect(board)) as conn:
+        task_id = create_task(conn, title="做 lib", assignee="t-coder", created_by="t-owner", board=board,
+                              body="## 目的\nx\n## 完成條件\n通過。\n## 回報\ny", workspace_kind="dir",
+                              workspace_path=str(work))
+    meta = review.start_cycle(board, cfg)
+    assert meta["metrics"]["cards"][task_id]["workspace"] == str(work)
+    assert meta["metrics"]["workspaces"][str(work)] == {"test_functions": 1, "source_lines": 200}
+    card = next(a for a in meta["assignments"] if a["reviewer"] == "t-coder" and a["subject"] == "t-coder")
+    with closing(board_ops.connect(board)) as conn:
+        assert "測試函式 1 個" in get_task(conn, card["task_id"]).body
+    messages = " ".join(f["message"] for f in review.bundle(board, meta["cycle"])["flags"])
+    assert "不到 2 個測試函式" in messages

@@ -148,7 +148,7 @@ async function renderReview(){
   $("#rbody").innerHTML=`<p>進度 ${done}/${total} 張卡完成 · 彙整卡 ${esc(v.synthesis_task)} <span class="mute">${esc(syn.status)}</span></p>
    ${syn.result?`<div class="card"><h3>leader 的彙整</h3><div style="white-space:pre-wrap">${esc(syn.result)}</div></div>`:""}
    ${v.flags.length?`<h2>疑點</h2><div class="card">${v.flags.map(f=>`<div class="flag">⚠ ${esc(f.message)}</div>`).join("")}</div>`:""}
-   <h2>修改建議</h2>${v.proposals.length?v.proposals.map(p=>`<div class="card" style="margin:8px 0"><h3>${esc(p.subject)} ${p.applied?'<span class="tag">已套用</span>':""}${p.stale?'<span class="tag lv-WARN">SOUL 已被改過</span>':""}</h3>
+   <h2>修改建議</h2>${v.proposals.length?v.proposals.map(p=>`<div class="card" style="margin:8px 0"><h3>${esc(p.subject)} ${p.applied?'<span class="tag">已套用</span>':""}${p.stale?'<span class="tag lv-WARN">SOUL 已被改過</span>':""}${p.rewritten?`<span class="tag lv-WARN">改寫原有 ${p.rewritten} 行</span>`:""}</h3>
      <p style="white-space:pre-wrap">${esc(p.rationale)}</p>${p.diff?`<pre class="diff">${colorDiff(p.diff)}</pre><div class="row"><button class="primary" data-apply="${esc(p.subject)}" ${p.applied?"disabled":""}>套用</button><button data-open="${esc(p.subject)}">到編輯器調整</button></div>`:""}</div>`).join(""):'<p class="mute">還沒有建議。</p>'}
    <h2>評價(${v.reviews.length}/${v.assignments.length})</h2>
    <table><tr><th>評價者</th><th>對象</th><th>方向</th><th>卡</th><th>狀態</th></tr>${v.assignments.map(a=>`<tr><td>${esc(a.reviewer)}</td><td>${esc(a.subject)}</td><td>${{self:"自評",leader_to_member:"leader→成員",member_to_leader:"成員→leader",peer:"互評"}[a.kind]}${a.same_model?' <span class="flag">同模型</span>':""}</td><td>${esc(a.task_id)}</td><td>${esc((v.tasks[a.task_id]||{}).status)}</td></tr>`).join("")}</table>
