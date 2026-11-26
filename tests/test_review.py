@@ -89,11 +89,12 @@ def test_propose_and_apply_with_conflict_check(team, as_profile):
     _work(board, "a")
     cycle = review.start_cycle(board, cfg)["cycle"]
     as_profile("t-coder")
+    edit = [{"old": "你是 t-coder。", "new": "你是 t-coder。送審前跑全部測試。"}]
     assert not json.loads(tools.review_propose({"board": board, "cycle": cycle, "subject": "t-coder",
-                                                "soul": "x", "rationale": "y"}))["ok"]
+                                                "edits": edit, "rationale": "y"}))["ok"]
     as_profile("t-owner")
     assert json.loads(tools.review_propose({"board": board, "cycle": cycle, "subject": "t-coder",
-                                            "soul": "你是 t-coder。送審前跑全部測試。\n", "rationale": "卡 a"}))["ok"]
+                                            "edits": edit, "rationale": "卡 a"}))["ok"]
     view = review.cycle_view(board, cycle)
     assert "+你是 t-coder。送審前跑全部測試。" in view["proposals"][0]["diff"]
     review.soul_path("t-coder").write_text("手改過\n", encoding="utf-8")
@@ -119,17 +120,20 @@ def test_synthesis_asks_for_same_language_and_no_bloat():
     assert "原 SOUL.md 的語言" in body and "只寫一處" in body
 
 
-def test_propose_counts_rewritten_lines(team, as_profile):
+def test_propose_edits_keep_untouched_lines(team, as_profile):
     board, cfg = team
     _work(board, "a")
+    review.soul_path("t-coder").write_text("你是 t-coder。\n## 規則\n- 跑測試。\n", encoding="utf-8")
     cycle = review.start_cycle(board, cfg)["cycle"]
     as_profile("t-owner")
-    added = json.loads(tools.review_propose({"board": board, "cycle": cycle, "subject": "t-coder",
-                                             "soul": "你是 t-coder。\n送審前跑全部測試。\n", "rationale": "卡 a"}))
-    assert added["rewritten"] == 0
-    changed = json.loads(tools.review_propose({"board": board, "cycle": cycle, "subject": "t-coder",
-                                               "soul": "你是 t-coder 。\n", "rationale": "卡 a"}))
-    assert changed["rewritten"] == 1 and "還原" in changed["note"]
+    call = lambda edits: json.loads(tools.review_propose({"board": board, "cycle": cycle, "subject": "t-coder",
+                                                           "edits": edits, "rationale": "卡 a"}))
+    assert "出現 0 次" in call([{"old": "- 跑测试。", "new": "- 跑全部测试。"}])["error"]
+    assert "出現 2 次" in call([{"old": "。", "new": "."}])["error"]
+    added = call([{"old": "- 跑測試。", "new": "- 跑測試。\n- 送審前跑全部測試。"}])
+    assert added["ok"] and added["rewritten"] == 0
+    soul = review.read_proposals(board, cycle)[0]["soul"]
+    assert soul == "你是 t-coder。\n## 規則\n- 跑測試。\n- 送審前跑全部測試。\n"
 
 
 def test_metrics_reach_review_cards_and_flags(team):

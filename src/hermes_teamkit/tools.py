@@ -209,15 +209,15 @@ def review_propose(args: dict[str, Any], **_: Any) -> str:
     if cfg is None:
         return _err(f"看板 {name!r} 沒有 teamkit 設定")
     try:
-        record = review.propose(name, cycle, str(args.get("subject") or ""), str(args.get("soul") or ""),
+        edits = args.get("edits") or []
+        if not isinstance(edits, list) or not all(isinstance(e, dict) for e in edits):
+            return _err("edits 要是 [{old, new}, ...]")
+        record = review.propose(name, cycle, str(args.get("subject") or ""), edits,
                                 str(args.get("rationale") or ""), config.current_profile())
     except ValueError as exc:
         return _err(str(exc))
-    note = "已寫入建議；要由指示者在 teamkit ui 或 CLI 套用"
-    if record.get("rewritten"):
-        note += (f"。這份建議改寫或刪掉了 {record['rewritten']} 行原有句子；rationale 沒提到的行請還原後重新送出"
-                 "(只換字面、字體或標點的也要還原)")
-    return _ok(subject=record["subject"], rewritten=record.get("rewritten", 0), note=note)
+    return _ok(subject=record["subject"], rewritten=record.get("rewritten", 0),
+               note="已寫入建議；要由指示者在 teamkit ui 或 CLI 套用。同一位成員再送一次會整份取代上一次")
 
 
 def _p(type_: str, description: str) -> dict[str, Any]:
@@ -299,11 +299,15 @@ SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "teamkit_review_propose": {
         "name": "teamkit_review_propose",
-        "description": "owner 彙整用：對一位成員提出 SOUL.md 修改建議(放修改後全文)。subject=team 是團隊層級建議，soul 留空。只寫入建議，由指示者決定是否套用。",
+        "description": "owner 彙整用：對一位成員提出 SOUL.md 修改建議，只送要改的句子。subject=team 是團隊層級建議，不放 edits。只寫入建議，由指示者決定是否套用。",
         "parameters": {"type": "object", "properties": {
             "board": BOARD, "cycle": _p("string", "回顧輪次"),
             "subject": _p("string", "成員 profile 或 team"),
-            "soul": _p("string", "修改後的完整 SOUL.md"),
+            "edits": {"type": "array", "description": "要改的句子；沒列到的部分原樣保留",
+                      "items": {"type": "object", "properties": {
+                          "old": _p("string", "從 SOUL.md 原樣複製、只出現一次的原句"),
+                          "new": _p("string", "取代 old 的新句；要刪就留空")},
+                          "required": ["old", "new"]}},
             "rationale": _p("string", "逐條寫依據的卡號與評價來源"),
         }, "required": ["cycle", "subject", "rationale"]},
     },

@@ -277,9 +277,10 @@ def synthesis_body(cycle: str, owner: str) -> str:
         "## 做法\n"
         "- 對每個成員(包含你自己),把有卡號證據、而且不只一個來源或有客觀數據支持的問題，"
         "轉成 SOUL.md 的具體修改；只有單一來源又和數據不符的評價不要採用。\n"
-        "- 每個要改的成員呼叫一次 `teamkit_review_propose`,soul 放修改後的完整全文，"
+        "- 每個要改的成員呼叫一次 `teamkit_review_propose`,edits 只放要改的句子：old 從 "
+        "`cat <profile 目錄>/SOUL.md` 原樣複製，new 是改好的句子；要加一句就把它接在某句 old 後面當 new。"
         "rationale 逐條寫依據的卡號與評價來源。不需要改的成員不用呼叫。\n"
-        "- 團隊層級的建議(角色增減、開卡權限、流程)用 subject=team,soul 留空，寫在 rationale。\n"
+        "- 團隊層級的建議(角色增減、開卡權限、流程)用 subject=team,不放 edits,寫在 rationale。\n"
         "- 新寫的句子用原 SOUL.md 的語言與字體；能改既有句子就不新增，同一件事只寫一處。\n"
         "- 你不能直接改任何 SOUL.md。",
         "## 完成條件\n每位成員都已判斷要不要改；建議都已透過 `teamkit_review_propose` 寫入。",
@@ -501,7 +502,24 @@ def rewritten_lines(old: str, new: str) -> int:
     return sum(i2 - i1 for tag, i1, i2, _, _ in matcher.get_opcodes() if tag in ("replace", "delete"))
 
 
-def propose(board: str, cycle: str, subject: str, soul: str, rationale: str, author: str) -> dict[str, Any]:
+def apply_edits(text: str, edits: list[dict[str, Any]]) -> str:
+    problems = []
+    for i, edit in enumerate(edits, 1):
+        old, new = str(edit.get("old") or ""), str(edit.get("new") or "")
+        count = text.count(old) if old else 0
+        if count != 1:
+            problems.append(f"第 {i} 段 old 在 SOUL.md 出現 {count} 次，要從原文原樣複製且只出現一次")
+        elif old == new:
+            problems.append(f"第 {i} 段 old 和 new 一樣")
+        else:
+            text = text.replace(old, new, 1)
+    if problems:
+        raise ValueError("; ".join(problems))
+    return text
+
+
+def propose(board: str, cycle: str, subject: str, edits: list[dict[str, Any]], rationale: str,
+            author: str) -> dict[str, Any]:
     meta = load_cycle(board, cycle)
     if meta is None:
         raise ValueError(f"找不到回顧 {cycle}")
@@ -512,11 +530,13 @@ def propose(board: str, cycle: str, subject: str, soul: str, rationale: str, aut
     if subject != "team":
         if subject not in meta["roles"]:
             raise ValueError(f"{subject} 不是這個團隊的成員")
-        if not soul.strip():
-            raise ValueError("soul 要放修改後的完整 SOUL.md")
-    rewritten = 0 if subject == "team" else rewritten_lines(read_soul(subject), soul)
-    record = {"cycle": cycle, "subject": subject, "soul": soul if subject != "team" else "", "rewritten": rewritten,
-              "base_sha": sha(read_soul(subject)) if subject != "team" else None,
+        if not edits:
+            raise ValueError("edits 要放至少一段 {old, new}")
+    current = read_soul(subject) if subject != "team" else ""
+    soul = apply_edits(current, edits) if subject != "team" else ""
+    record = {"cycle": cycle, "subject": subject, "soul": soul, "edits": edits if subject != "team" else [],
+              "rewritten": rewritten_lines(current, soul) if subject != "team" else 0,
+              "base_sha": sha(current) if subject != "team" else None,
               "rationale": rationale.strip(), "author": author, "at": time.time(), "applied": None}
     path = proposal_path(board, cycle, subject)
     path.parent.mkdir(parents=True, exist_ok=True)
