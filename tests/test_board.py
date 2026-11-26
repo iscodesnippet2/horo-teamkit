@@ -74,3 +74,11 @@ def test_tick_escalates_card_blocked_after_crash(board, cfg):
         complete_task(conn, woke["task_ids"][0], result="fixed env")
     assert board_ops.tick(board, cfg)["action"] == "none"
     assert len(_owner_cards(board)) == 1
+
+
+def test_tick_skips_finished_board(board, cfg):
+    tid = _task(board)
+    with closing(board_ops.connect(board)) as conn:
+        complete_task(conn, tid, result="ok")
+    assert board_ops.tick(board, cfg, now=time.time() + cfg["idle_seconds"] + 5)["reason"] == "nothing waiting"
+    assert _owner_cards(board) == []

@@ -116,6 +116,9 @@ def tick(board: str, cfg: dict[str, Any], now: Optional[float] = None) -> dict[s
         if any(counts.get(s, 0) for s in ACTIVE):
             result["reason"] = "board active"
             return result
+        if not any(counts.get(s, 0) for s in WAITING):
+            result["reason"] = "nothing waiting"
+            return result
         open_owner = conn.execute(
             "SELECT id FROM tasks WHERE assignee=? AND created_by=? AND status NOT IN ('done','archived') LIMIT 1",
             (cfg["owner"], config.CREATED_BY),
