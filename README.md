@@ -115,7 +115,7 @@ python -m pytest
 在 GitHub Actions 跑 **release** workflow,輸入 `version`(要和 `pyproject.toml` 一致)。`publish` 關著時只 build 與驗證(Python 3.11–3.13 各裝一次 wheel 跑測試);打開時依序發佈到 TestPyPI、等核准後發佈到 PyPI,並建立 GitHub release。
 
 - 用 PyPI Trusted Publishing 上傳，沒有任何 token。
-- 相依套件只解析到 14 天以前發佈的版本，並用 OSV 稽核；有已知漏洞，或必要的版本還在冷卻期內，就不發佈。每一版都會附上鎖定好的相依清單(含雜湊)。
+- 第三方相依套件只解析到 14 天以前發佈的版本(horo-next 是自家套件，由它自己的發佈流程稽核，不受此限)，並用 OSV 稽核；有已知漏洞，或必要的版本還在冷卻期內，就不發佈。每一版都會附上鎖定好的相依清單(含雜湊)。
 - 資安說明與信任模型見 [SECURITY.md](SECURITY.md)。
 - 同一個版本號在 PyPI 只能上傳一次，刪掉也不能重傳；要重發就把 `pyproject.toml` 的版本號往上加。
 

@@ -22,10 +22,13 @@ done by hand. It stops before publishing if any of these fails:
 - **Known vulnerabilities: none allowed.** The resolved dependency set for
   Linux / CPython 3.12 is checked against [OSV](https://osv.dev) with
   `pip-audit --strict`.
-- **14-day cooldown, no exceptions.** Dependencies resolve only to releases at
-  least 14 days old. A just-published release is where a compromised
-  maintainer account shows up first; a required version inside the cooldown
-  holds the release until it ages out.
+- **14-day cooldown for third-party packages.** Dependencies resolve only to
+  releases at least 14 days old. A just-published release is where a
+  compromised maintainer account shows up first; a required version inside
+  the cooldown holds the release until it ages out. horo-next is the one
+  exception: it is first-party, published by
+  [its own release workflow](https://github.com/iscodesnippet2/horo-next) with
+  its own OSV and Sonatype audit. Its dependencies still get the cooldown.
 - **The wheel is installed and tested** in clean environments on every
   supported Python (3.11–3.13). On 3.12 it is installed with the exact hashed
   dependency set that ships with the release.

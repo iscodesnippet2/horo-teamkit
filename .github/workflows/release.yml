@@ -50,16 +50,21 @@ jobs:
       - name: Check the distribution metadata
         run: uvx --from twine==6.2.0 twine check --strict dist/*
 
-      # 14-day cooldown, no exceptions: a just-published release is where a
-      # compromised maintainer account shows up first. A dependency younger
-      # than the cutoff cannot resolve, and that holds the release.
+      # 14-day cooldown for every third-party package: a just-published release
+      # is where a compromised maintainer account shows up first. A dependency
+      # younger than the cutoff cannot resolve, and that holds the release.
+      # horo-next is first-party (iscodesnippet2/horo-next) and audited by its
+      # own release workflow, so it is exempt; its dependencies are not.
       - name: Pin the dependency set for Linux / Python 3.12
         env:
           VERSION: ${{ inputs.version }}
         run: |
+          now=$(python3 -c "import datetime as d; print(d.datetime.now(d.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'))")
           cutoff=$(python3 -c "import datetime as d; print((d.datetime.now(d.timezone.utc) - d.timedelta(days=14)).strftime('%Y-%m-%dT%H:%M:%SZ'))")
           echo "$cutoff" > cooldown.txt
-          args="--python-version 3.12 --python-platform x86_64-manylinux_2_28 --no-header -q --exclude-newer $cutoff"
+          echo "horo-next=$now" > cooldown-exempt.txt
+          args="--python-version 3.12 --python-platform x86_64-manylinux_2_28 --no-header -q"
+          args="$args --exclude-newer $cutoff --exclude-newer-package horo-next=$now"
           uv pip compile pyproject.toml $args -o "requirements-$VERSION.txt"
           uv pip compile pyproject.toml $args --generate-hashes -o "requirements-$VERSION-hashes.txt"
 
@@ -77,6 +82,7 @@ jobs:
           path: |
             dist/
             cooldown.txt
+            cooldown-exempt.txt
             requirements-${{ inputs.version }}.txt
             requirements-${{ inputs.version }}-hashes.txt
           if-no-files-found: error
@@ -108,6 +114,7 @@ jobs:
             uv pip install --python clean/bin/python --no-deps "rel/dist/horo_teamkit-$VERSION-py3-none-any.whl"
           else
             uv pip install --python clean/bin/python --exclude-newer "$(cat rel/cooldown.txt)" \
+              --exclude-newer-package "$(cat rel/cooldown-exempt.txt)" \
               "rel/dist/horo_teamkit-$VERSION-py3-none-any.whl"
           fi
           uv pip install --python clean/bin/python pytest==8.4.2
