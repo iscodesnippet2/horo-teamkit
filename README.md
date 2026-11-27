@@ -1,11 +1,11 @@
-# hermes-teamkit
+# horo-teamkit
 
 在一個 Hermes kanban 看板上，運作一組分工的 profile。只支援 `horo-next==0.23.0`。
 
 ## 安裝
 
 ```bash
-pip install hermes-teamkit          # 和 horo-next 裝在同一個環境
+pip install horo-teamkit            # 和 horo-next 裝在同一個環境
 hermes plugins enable teamkit       # 先在預設 home 啟用，hermes teamkit 指令才會出現
 hermes teamkit init --board lab --preset research --prefix lab- --workdir ~/work/lab
 hermes teamkit init --board lab --preset research --prefix lab- --workdir ~/work/lab --yes

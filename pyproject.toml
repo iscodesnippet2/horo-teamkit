@@ -1,15 +1,29 @@
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "hermes-teamkit"
+name = "horo-teamkit"
 version = "0.1.0"
-description = "Run a team of Hermes profiles on one kanban board: owner escalation, reviewer routing, card templates, research ledger."
+description = "Run a team of Hermes profiles on one kanban board: owner escalation, reviewer routing, card templates, research ledger, 360-degree review."
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "istale" }]
+keywords = ["hermes", "agents", "kanban", "multi-agent"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+]
 dependencies = ["horo-next==0.23.0", "PyYAML>=6"]
+
+[project.urls]
+Repository = "https://github.com/iscodesnippet2/horo-teamkit"
 
 [project.entry-points."hermes_agent.plugins"]
 teamkit = "hermes_teamkit"
