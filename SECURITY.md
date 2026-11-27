@@ -19,28 +19,19 @@ Only the latest release.
 A release is built and published only by the `release` workflow, with no step
 done by hand. It stops before publishing if any of these fails:
 
-- **Known vulnerabilities: none allowed.** The resolved dependency set for
-  Linux / CPython 3.12 is checked against [OSV](https://osv.dev) with
-  `pip-audit --strict`.
-- **14-day cooldown for third-party packages.** Dependencies resolve only to
-  releases at least 14 days old. A just-published release is where a
-  compromised maintainer account shows up first; a required version inside
-  the cooldown holds the release until it ages out. horo-next is the one
-  exception: it is first-party, published by
-  [its own release workflow](https://github.com/iscodesnippet2/horo-next) with
-  its own OSV and Sonatype audit. Its dependencies still get the cooldown.
-- **The wheel is installed and tested** in clean environments on every
-  supported Python (3.11–3.13). On 3.12 it is installed with the exact hashed
-  dependency set that ships with the release.
+- **No dependencies.** horo-teamkit is a plugin: it runs inside an existing
+  horo-next install and uses only what horo-next already ships (its YAML
+  library included). The wheel declares no dependencies, so installing it
+  never adds, upgrades or downgrades a package. Vulnerability audits and
+  cooldowns for that set belong to
+  [horo-next's own release](https://github.com/iscodesnippet2/horo-next).
+- **The host is left as it was.** The wheel is installed into a clean
+  horo-next venv on every supported Python (3.11–3.13); the installed package
+  list must be identical before and after, apart from horo-teamkit itself.
+- **The wheel is tested** there, against the installed copy.
 
-## What every release publishes
-
-Attached to each [GitHub release](https://github.com/iscodesnippet2/horo-teamkit/releases):
-
-| File | Contents |
-|---|---|
-| `requirements-X.Y.Z.txt` | The resolved dependency set for Linux / CPython 3.12 |
-| `requirements-X.Y.Z-hashes.txt` | The same set with hashes, for `pip install --require-hashes` |
+The supported horo-next series is checked at run time: loading the plugin and
+`teamkit doctor` both warn on any other version.
 
 PyPI uploads use [Trusted Publishing](https://docs.pypi.org/trusted-publishers/):
 no upload token exists, and PyPI verifies that each file came from this

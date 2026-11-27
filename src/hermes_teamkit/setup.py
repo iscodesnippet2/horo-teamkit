@@ -7,12 +7,32 @@ from importlib import resources
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-import yaml
+import hermes_yaml as yaml
 
 from . import board as board_ops
 from . import config
 
 PLUGIN = "teamkit"
+HOST = "horo-next"
+HOST_SERIES = "0.23."
+
+
+def host_version() -> Optional[str]:
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        return version(HOST)
+    except PackageNotFoundError:
+        return None
+
+
+def host_problem() -> Optional[str]:
+    found = host_version()
+    if found is None:
+        return f"找不到 {HOST} 套件的版本資訊；teamkit 只在 {HOST} {HOST_SERIES}x 上測過"
+    if not found.startswith(HOST_SERIES):
+        return f"{HOST} 是 {found};teamkit 只在 {HOST_SERIES}x 上測過"
+    return None
 
 PRESETS: dict[str, dict[str, Any]] = {
     "dev": {"owner": "orchestrator", "reviewer": "reviewer",
@@ -281,6 +301,8 @@ def doctor(board: str, now: Optional[float] = None) -> list[Finding]:
     if cfg is None:
         return [Finding("FAIL", f"{config.config_path(board)} 不存在；先跑 hermes teamkit init")]
     out.append(Finding("OK", f"teamkit.yaml: owner={cfg['owner']} reviewer={cfg['reviewer']} preset={cfg['preset']}"))
+    problem = host_problem()
+    out.append(Finding("WARN", problem) if problem else Finding("OK", f"{HOST} {host_version()}"))
     for name in cfg["roles"]:
         if not profile_exists(name):
             out.append(Finding("FAIL", f"{name}: profile 不存在"))

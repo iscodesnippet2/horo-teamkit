@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 from typing import Any, Optional
 
-import yaml
+import hermes_yaml as yaml
 
 CREATED_BY = "teamkit"
 CONFIG_NAME = "teamkit.yaml"

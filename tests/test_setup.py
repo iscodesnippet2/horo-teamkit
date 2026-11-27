@@ -1,7 +1,7 @@
 import itertools
 
 import pytest
-import yaml
+import hermes_yaml as yaml
 
 from hermes_teamkit import config, setup
 
@@ -112,3 +112,12 @@ def test_doctor_fails_when_plugin_disabled():
     path.write_text(yaml.safe_dump(data))
     findings = setup.doctor(slug)
     assert any(f.level == "FAIL" and f"{prefix}explorer" in f.message for f in findings)
+
+
+def test_host_version_check(monkeypatch):
+    monkeypatch.setattr(setup, "host_version", lambda: "0.23.0")
+    assert setup.host_problem() is None
+    monkeypatch.setattr(setup, "host_version", lambda: "0.24.1")
+    assert "0.24.1" in setup.host_problem()
+    monkeypatch.setattr(setup, "host_version", lambda: None)
+    assert "找不到" in setup.host_problem()

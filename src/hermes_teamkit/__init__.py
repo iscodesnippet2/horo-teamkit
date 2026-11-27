@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import logging
 from importlib import resources
 from pathlib import Path
 
-from . import cli, hooks, tools
+from . import cli, hooks, setup, tools
 
 __version__ = "0.1.0"
 
@@ -12,6 +13,9 @@ SKILLS = ("card-writing", "owner-ops", "research-gates")
 
 
 def register(ctx) -> None:
+    problem = setup.host_problem()
+    if problem:
+        logging.getLogger(__name__).warning("teamkit: %s", problem)
     for name, schema in tools.SCHEMAS.items():
         ctx.register_tool(name=name, toolset=TOOLSET, schema=schema, handler=tools.HANDLERS[name])
     ctx.register_hook("pre_tool_call", hooks.pre_tool_call)

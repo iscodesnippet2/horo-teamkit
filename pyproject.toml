@@ -20,7 +20,10 @@ classifiers = [
     "Operating System :: MacOS",
     "Operating System :: POSIX :: Linux",
 ]
-dependencies = ["horo-next==0.23.0", "PyYAML>=6"]
+# A plugin: it runs inside an existing horo-next install and brings nothing of
+# its own. horo-next (and the ruamel.yaml it ships) comes from the host; the
+# supported series is checked at load time and by `teamkit doctor`.
+dependencies = []
 
 [project.urls]
 Repository = "https://github.com/iscodesnippet2/horo-teamkit"
