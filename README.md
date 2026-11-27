@@ -109,3 +109,15 @@ hermes teamkit review apply --board lab --cycle <輪次> --subject <profile>
 pip install -e . pytest
 python -m pytest
 ```
+
+## 發佈
+
+在 GitHub Actions 跑 **release** workflow,輸入 `version`(要和 `pyproject.toml` 一致)。`publish` 關著時只 build 與驗證(Python 3.11–3.13 各裝一次 wheel 跑測試);打開時依序發佈到 TestPyPI、等核准後發佈到 PyPI,並建立 GitHub release。
+
+- 用 PyPI Trusted Publishing 上傳，沒有任何 token。
+- 同一個版本號在 PyPI 只能上傳一次，刪掉也不能重傳；要重發就把 `pyproject.toml` 的版本號往上加。
+
+第一次發佈前的設定(repo 設定與 PyPI):
+
+1. 建立 environment `testpypi` 與 `pypi`;`pypi` 要設 required reviewer。
+2. 在 PyPI 與 TestPyPI 各加一個 pending Trusted Publisher:project `horo-teamkit`、owner `iscodesnippet2`、repository `horo-teamkit`、workflow `release.yml`、environment 分別是 `pypi` / `testpypi`。
