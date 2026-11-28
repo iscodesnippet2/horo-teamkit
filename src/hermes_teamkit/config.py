@@ -20,6 +20,7 @@ DEFAULTS: dict[str, Any] = {
     "idle_seconds": 1200,
     "max_runtime_seconds": 5400,
     "research": False,
+    "superpowers": False,
 }
 
 

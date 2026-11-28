@@ -19,6 +19,8 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
     init.add_argument("--workdir", help="看板預設工作目錄")
     init.add_argument("--force-soul", action="store_true", help="已有內容的 SOUL.md 也覆寫(先備份)")
     init.add_argument("--no-default-home", action="store_true", help="不改預設 home 的 config.yaml")
+    init.add_argument("--superpowers", action=argparse.BooleanOptionalAction, default=None,
+                      help="啟用改寫自 obra/superpowers 的 skill(預設沿用看板目前的設定，新看板關閉)")
     init.add_argument("--yes", action="store_true", help="照計畫寫入")
 
     add = sub.add_parser("add-role", help="加一個角色 profile 並登記到看板(預設只列計畫)")
@@ -28,6 +30,11 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
     add.add_argument("--creator", action="store_true", help="允許這個角色開卡")
     add.add_argument("--force-soul", action="store_true", help="已有內容的 SOUL.md 也覆寫(先備份)")
     add.add_argument("--yes", action="store_true", help="照計畫寫入")
+
+    sp = sub.add_parser("superpowers", help="打開或關掉改寫自 obra/superpowers 的 skill(預設只列計畫)")
+    sp.add_argument("state", choices=["on", "off"])
+    sp.add_argument("--board", required=True)
+    sp.add_argument("--yes", action="store_true", help="照計畫寫入")
 
     doctor = sub.add_parser("doctor", help="檢查看板與各 profile 的設定")
     doctor.add_argument("--board", required=True)
@@ -74,6 +81,15 @@ def handle(args: argparse.Namespace) -> int:
         if not _run_plan(plan, args.yes):
             return 0
         print(f"\n完成。{args.name} 自己設定 model、fallback_providers 與 .env,再跑 hermes teamkit doctor --board {args.board}。")
+        return 0
+    if command == "superpowers":
+        try:
+            plan = setup.plan_superpowers(args.board, args.state == "on")
+        except ValueError as exc:
+            print(f"teamkit: {exc}", file=sys.stderr)
+            return 2
+        if _run_plan(plan, args.yes):
+            print("\n完成。正在跑的 worker 不受影響，下一次派工才會載入。")
         return 0
     if command == "doctor":
         findings = setup.doctor(args.board)
@@ -141,7 +157,7 @@ def _review(args: argparse.Namespace) -> int:
 
 def _init(args: argparse.Namespace) -> int:
     plan = setup.plan_init(args.board, args.preset, args.prefix, args.workdir, force_soul=args.force_soul,
-                           enable_default=not args.no_default_home)
+                           enable_default=not args.no_default_home, superpowers=args.superpowers)
     if not _run_plan(plan, args.yes):
         return 0
     print(f"\n完成。接著:\n  1. 每個 profile 設定 model、fallback_providers 與 .env\n"

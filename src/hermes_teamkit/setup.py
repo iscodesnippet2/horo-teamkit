@@ -62,18 +62,42 @@ MERGE_RULE = "改程式的卡用 `workspace=worktree`,後面串一張合併卡�
 DIR_RULE = "改程式的卡用 `workspace=dir:<看板工作目錄>`,同一個目錄的卡依序串起來，不平行。"
 
 
-def render_soul(preset: str, role: Optional[str], name: str, board: str, owner: str, creators: list[str]) -> str:
+SUPERPOWERS_SKILLS = ("verify-before-done", "card-plans")
+SUPERPOWERS_LINES = {
+    "owner": "拆卡前載入 `teamkit:card-plans`,照它把計畫寫進卡片；回報完成前載入 `teamkit:verify-before-done`。",
+    "reviewer": "給出通過或退件前載入 `teamkit:verify-before-done`,在受審的 commit 上自己重跑。",
+    "worker": "送審或完成前載入 `teamkit:verify-before-done`。",
+}
+
+
+def role_kind(role: Optional[str], owner: Optional[str], reviewer: Optional[str]) -> str:
+    if role is not None and role == owner:
+        return "owner"
+    if role is not None and role == reviewer:
+        return "reviewer"
+    return "worker"
+
+
+def with_superpowers(soul: str, kind: str, on: bool) -> str:
+    block = f"## 方法\n\n{SUPERPOWERS_LINES[kind]}\n"
+    body = soul.replace("\n\n" + block, "\n").replace(block, "")
+    return body.rstrip() + "\n\n" + block if on else body
+
+
+def render_soul(preset: str, role: Optional[str], name: str, board: str, owner: str, creators: list[str],
+                superpowers: bool = False) -> str:
     spec = PRESETS[preset]
     research = spec["research"]
     fields = {"name": name, "board": board, "owner": owner, "creators": "、".join(f"`{c}`" for c in creators),
               "workspace_rule": MERGE_RULE if spec.get("merge") else DIR_RULE}
+    kind = role_kind(role, spec["owner"], spec["reviewer"])
     if role == spec["owner"]:
         text = _template("owner.md").format(**fields)
         if research:
             extra = _template("research", "pi-extra.md")
             head, sep, tail = text.partition("\n## 界線")
             text = head.rstrip() + "\n" + extra + "\n" + sep.lstrip("\n") + tail if sep else text + extra
-        return text
+        return with_superpowers(text, kind, superpowers)
     head = (_template(preset, f"{role}.md") if role else _template("custom.md")).format(**fields).rstrip()
     shared = _template("shared.md").format(
         **fields,
@@ -81,7 +105,7 @@ def render_soul(preset: str, role: Optional[str], name: str, board: str, owner: 
         extra_metadata="、`ledger_ids`、`foundation_version`" if research else "",
         memory_extra="不記探索的發現或結論，那些寫進帳本。" if research else "",
     )
-    return head + "\n\n" + shared
+    return with_superpowers(head + "\n\n" + shared, kind, superpowers)
 
 
 def _get(data: dict[str, Any], path: tuple[str, ...]) -> Any:
@@ -153,7 +177,7 @@ class Plan:
 
 
 def plan_init(board: str, preset: str, prefix: str, workdir: Optional[str], *, force_soul: bool = False,
-              enable_default: bool = True) -> Plan:
+              enable_default: bool = True, superpowers: Optional[bool] = None) -> Plan:
     from hermes_cli.kanban_db import board_exists
     from hermes_cli.profiles import get_profile_dir, profile_exists
 
@@ -162,6 +186,9 @@ def plan_init(board: str, preset: str, prefix: str, workdir: Optional[str], *, f
     owner, reviewer = names[spec["owner"]], names[spec["reviewer"]]
     stamp = time.strftime("%Y%m%d-%H%M%S")
     plan = Plan()
+    current_cfg = config.load(board) if board_exists(board) else None
+    if superpowers is None:
+        superpowers = bool((current_cfg or {}).get("superpowers"))
 
     if not board_exists(board):
         def make_board() -> None:
@@ -179,7 +206,7 @@ def plan_init(board: str, preset: str, prefix: str, workdir: Optional[str], *, f
             plan.add(f"建立 profile {name}", make_profile)
         pdir = get_profile_dir(name)
         soul_path = pdir / "SOUL.md"
-        soul = render_soul(preset, role, name, board, owner, [owner])
+        soul = render_soul(preset, role, name, board, owner, [owner], superpowers)
         current = soul_path.read_text(encoding="utf-8") if soul_path.is_file() else ""
         if current.strip() != soul.strip() and (not current.strip() or force_soul):
             def write_soul(path: Path = soul_path, text: str = soul) -> None:
@@ -203,12 +230,14 @@ def plan_init(board: str, preset: str, prefix: str, workdir: Optional[str], *, f
                      ", ".join(".".join(p) for p, _ in changes),
                      _config_writer("default", stamp, profile_settings=False, default_home=True))
 
-    current_cfg = config.load(board) if board_exists(board) else None
     roles = list((current_cfg or {}).get("roles") or [])
     roles += [n for n in names.values() if n not in roles]
     desired = {**config.DEFAULTS, **(current_cfg or {}), "preset": preset, "roles": roles,
-               "owner": owner, "reviewer": reviewer, "research": spec["research"]}
+               "owner": owner, "reviewer": reviewer, "research": spec["research"], "superpowers": superpowers}
     desired["card_creators"] = sorted(set(desired.get("card_creators") or []) | {owner})
+    if current_cfg is not None and bool(current_cfg.get("superpowers")) != superpowers:
+        plan.notes.append(f"已有內容的 SOUL.md 不會改；用 hermes teamkit superpowers {'on' if superpowers else 'off'} "
+                          f"--board {board} 加上或拿掉「## 方法」段")
     if current_cfg != desired:
         plan.add(f"寫入 {board}/teamkit.yaml(owner={owner}, reviewer={reviewer})", lambda: config.save(board, desired))
     return plan
@@ -238,7 +267,7 @@ def plan_add_role(board: str, name: str, like: Optional[str] = None, *, creator:
             seed_profile_skills(create_profile(name, no_alias=True), quiet=True)
         plan.add(f"建立 profile {name}", make_profile)
     soul_path = get_profile_dir(name) / "SOUL.md"
-    soul = render_soul(cfg["preset"], like, name, board, cfg["owner"], creators)
+    soul = render_soul(cfg["preset"], like, name, board, cfg["owner"], creators, bool(cfg.get("superpowers")))
     current = soul_path.read_text(encoding="utf-8") if soul_path.is_file() else ""
     exists = profile_exists(name) and bool(current.strip())
     if current.strip() != soul.strip() and (not exists or force_soul):
@@ -259,6 +288,36 @@ def plan_add_role(board: str, name: str, like: Optional[str] = None, *, creator:
         desired["card_creators"] = sorted(set(cfg.get("card_creators") or []) | {name})
     if desired != cfg:
         plan.add(f"登記到 {board}/teamkit.yaml" + ("(可開卡)" if creator else ""), lambda: config.save(board, desired))
+    return plan
+
+
+def plan_superpowers(board: str, on: bool) -> Plan:
+    from hermes_cli.profiles import get_profile_dir
+
+    cfg = config.load(board)
+    if cfg is None:
+        raise ValueError(f"看板 {board} 沒有 teamkit.yaml;先跑 hermes teamkit init")
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    plan = Plan()
+    for name in cfg["roles"]:
+        path = get_profile_dir(name) / "SOUL.md"
+        current = path.read_text(encoding="utf-8") if path.is_file() else ""
+        if not current.strip():
+            plan.notes.append(f"{name}/SOUL.md 是空的，略過")
+            continue
+        kind = role_kind(name, cfg["owner"], cfg["reviewer"])
+        text = with_superpowers(current, kind, on)
+        if text == current:
+            if not on and SUPERPOWERS_LINES[kind] in current:
+                plan.notes.append(f"{name}/SOUL.md 的「## 方法」段被改過，要自己拿掉")
+            continue
+        def write(path: Path = path, text: str = text) -> None:
+            backup(path, stamp)
+            path.write_text(text, encoding="utf-8")
+        plan.add(f"{'加上' if on else '拿掉'} {name}/SOUL.md 的「## 方法」段(先備份)", write)
+    if bool(cfg.get("superpowers")) != on:
+        plan.add(f"{board}/teamkit.yaml: superpowers={str(on).lower()}",
+                 lambda: config.save(board, {**cfg, "superpowers": on}))
     return plan
 
 
@@ -300,7 +359,8 @@ def doctor(board: str, now: Optional[float] = None) -> list[Finding]:
     cfg = config.load(board)
     if cfg is None:
         return [Finding("FAIL", f"{config.config_path(board)} 不存在；先跑 hermes teamkit init")]
-    out.append(Finding("OK", f"teamkit.yaml: owner={cfg['owner']} reviewer={cfg['reviewer']} preset={cfg['preset']}"))
+    out.append(Finding("OK", f"teamkit.yaml: owner={cfg['owner']} reviewer={cfg['reviewer']} preset={cfg['preset']}"
+                             f" superpowers={'on' if cfg.get('superpowers') else 'off'}"))
     problem = host_problem()
     out.append(Finding("WARN", problem) if problem else Finding("OK", f"{HOST} {host_version()}"))
     for name in cfg["roles"]:
@@ -315,6 +375,11 @@ def doctor(board: str, now: Optional[float] = None) -> list[Finding]:
             problems.append("SOUL.md 是空的")
         elif PLACEHOLDER in soul:
             problems.append("SOUL.md 開頭還是 TODO,要寫這個角色的職責")
+        method = SUPERPOWERS_LINES[role_kind(name, cfg["owner"], cfg["reviewer"])] in soul
+        if cfg.get("superpowers") and soul.strip() and not method:
+            problems.append(f"superpowers 已啟用但 SOUL.md 沒有「## 方法」段(hermes teamkit superpowers on --board {board})")
+        elif not cfg.get("superpowers") and method:
+            problems.append(f"superpowers 已關閉但 SOUL.md 還叫它載入那些 skill(hermes teamkit superpowers off --board {board})")
         if not plugin_enabled(pcfg):
             problems.append("沒有啟用 teamkit plugin")
         for path, value in PROFILE_SETTINGS:

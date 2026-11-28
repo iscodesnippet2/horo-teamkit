@@ -4,12 +4,22 @@ import logging
 from importlib import resources
 from pathlib import Path
 
-from . import cli, hooks, setup, tools
+from . import cli, config, hooks, setup, tools
 
 __version__ = "0.1.0"
 
 TOOLSET = "teamkit"
 SKILLS = ("card-writing", "owner-ops", "research-gates")
+
+
+def superpowers_on() -> bool:
+    try:
+        from hermes_cli.kanban_db import get_current_board
+
+        cfg = config.load(get_current_board())
+        return bool(cfg and cfg.get("superpowers") and config.current_profile() in cfg["roles"])
+    except Exception:
+        return False
 
 
 def register(ctx) -> None:
@@ -22,5 +32,5 @@ def register(ctx) -> None:
     ctx.register_hook("kanban_task_blocked", hooks.on_task_blocked)
     ctx.register_cli_command("teamkit", "多 profile 看板團隊工具", cli.setup_parser, cli.handle)
     root = Path(str(resources.files("hermes_teamkit").joinpath("skills")))
-    for skill in SKILLS:
+    for skill in SKILLS + (setup.SUPERPOWERS_SKILLS if superpowers_on() else ()):
         ctx.register_skill(skill, root / skill / "SKILL.md")

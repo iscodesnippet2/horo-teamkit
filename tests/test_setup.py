@@ -121,3 +121,64 @@ def test_host_version_check(monkeypatch):
     assert "0.24.1" in setup.host_problem()
     monkeypatch.setattr(setup, "host_version", lambda: None)
     assert "找不到" in setup.host_problem()
+
+
+def test_superpowers_off_by_default_and_toggles():
+    from hermes_cli.profiles import get_profile_dir
+
+    slug, prefix = f"init{next(_n)}", f"s{next(_n)}-"
+    for step in setup.plan_init(slug, "trio", prefix, None).steps:
+        step.apply()
+    souls = {r: get_profile_dir(f"{prefix}{r}") / "SOUL.md" for r in ("planner", "coder", "verifier")}
+    plain = {r: p.read_text() for r, p in souls.items()}
+    assert config.load(slug)["superpowers"] is False
+    assert not any("## 方法" in t for t in plain.values())
+
+    for step in setup.plan_superpowers(slug, True).steps:
+        step.apply()
+    assert config.load(slug)["superpowers"] is True
+    assert "teamkit:card-plans" in souls["planner"].read_text()
+    assert "在受審的 commit 上自己重跑" in souls["verifier"].read_text()
+    assert "送審或完成前" in souls["coder"].read_text()
+    assert setup.plan_superpowers(slug, True).steps == []
+    assert setup.plan_init(slug, "trio", prefix, None).steps == []
+    assert not [f for f in setup.doctor(slug) if "superpowers" in f.message and f.level != "OK"]
+
+    for step in setup.plan_superpowers(slug, False).steps:
+        step.apply()
+    assert {r: p.read_text() for r, p in souls.items()} == plain
+    assert config.load(slug)["superpowers"] is False
+
+
+def test_superpowers_at_init_matches_toggle():
+    soul = setup.render_soul("trio", "coder", "x-coder", "brd", "x-planner", ["x-planner"], superpowers=True)
+    plain = setup.render_soul("trio", "coder", "x-coder", "brd", "x-planner", ["x-planner"])
+    assert soul == setup.with_superpowers(plain, "worker", True)
+    assert setup.with_superpowers(soul, "worker", False) == plain
+
+
+def test_superpowers_skills_register_only_when_on(board, cfg, as_profile, monkeypatch):
+    import hermes_teamkit
+
+    class Ctx:
+        def __init__(self):
+            self.skills = []
+
+        def __getattr__(self, name):
+            return lambda *a, **k: self.skills.append(a[0]) if name == "register_skill" else None
+
+    monkeypatch.setenv("HERMES_KANBAN_BOARD", board)
+    as_profile("t-worker")
+    ctx = Ctx()
+    hermes_teamkit.register(ctx)
+    assert "verify-before-done" not in ctx.skills
+
+    config.save(board, {**cfg, "superpowers": True})
+    ctx = Ctx()
+    hermes_teamkit.register(ctx)
+    assert {"verify-before-done", "card-plans"} <= set(ctx.skills)
+
+    as_profile("someone-else")
+    ctx = Ctx()
+    hermes_teamkit.register(ctx)
+    assert "verify-before-done" not in ctx.skills

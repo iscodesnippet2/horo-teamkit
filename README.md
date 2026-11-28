@@ -91,11 +91,28 @@ hermes teamkit review apply --board lab --cycle <輪次> --subject <profile>
 
 ## Skill
 
-這三個 skill 用 `skill_view("teamkit:<名稱>")` 讀取，`hermes skills list` 不會列出 plugin 的 skill:
+這些 skill 用 `skill_view("teamkit:<名稱>")` 讀取，`hermes skills list` 不會列出 plugin 的 skill:
 
 - `card-writing`:卡片寫法。
 - `owner-ops`:owner 的例外處理。
 - `research-gates`:路徑、關卡與帳本。
+
+### Superpowers(選用)
+
+另有兩個改寫自 [obra/superpowers](https://github.com/obra/superpowers)(MIT)的 skill,預設關閉：
+
+- `verify-before-done`:宣稱完成前，先在這一輪重跑指令並附上輸出。
+- `card-plans`:拆卡時寫明檔案分工、卡與卡之間的介面，以及驗收卡的「審查重點」。
+
+```bash
+hermes teamkit superpowers on --board <看板>           # 列出計畫
+hermes teamkit superpowers on --board <看板> --yes     # 照計畫寫入；off 關閉
+hermes teamkit init --board <看板> --preset trio --superpowers --yes   # 新看板直接打開
+```
+
+打開後，看板上的角色才會載入這兩個 skill,每份 SOUL.md 結尾會多一段「## 方法」,指示該角色何時使用(owner 用 `card-plans`;其他角色在送審、通過或完成前用 `verify-before-done`)。關閉時拿掉這一段，改動前都先備份。skill 依目前看板(`HERMES_KANBAN_BOARD`,沒有時用 `hermes kanban boards switch` 選的看板)判斷要不要載入，正在跑的 worker 要等下一次派工才會換。
+
+Hermes 已內建的 `test-driven-development`、`systematic-debugging`、`requesting-code-review` 也改編自 Superpowers,不重複收錄。需要真人回答的 skill(brainstorming、finishing-a-development-branch 等)與由單一 session 跑完整份計畫的 skill(subagent-driven-development、executing-plans)不適合看板自主運作，沒有收錄。
 
 ## 做不到的事
 
