@@ -82,3 +82,40 @@ def test_tick_skips_finished_board(board, cfg):
         complete_task(conn, tid, result="ok")
     assert board_ops.tick(board, cfg, now=time.time() + cfg["idle_seconds"] + 5)["reason"] == "nothing waiting"
     assert _owner_cards(board) == []
+
+
+def _running(board, tmp_path, tool_at, started_at):
+    import json
+    import sqlite3
+
+    tid = _task(board)
+    db = tmp_path / "state.db"
+    with closing(sqlite3.connect(db)) as sdb, sdb:
+        sdb.execute("CREATE TABLE IF NOT EXISTS messages (session_id TEXT, role TEXT, timestamp REAL)")
+        sdb.execute("INSERT INTO messages VALUES ('s1', 'tool', ?)", (tool_at,))
+    with closing(board_ops.connect(board)) as conn, conn:
+        conn.execute("INSERT INTO task_runs (task_id, profile, status, started_at) VALUES (?, 't-worker', 'running', ?)",
+                     (tid, int(started_at)))
+        conn.execute("UPDATE tasks SET status='running' WHERE id=?", (tid,))
+        conn.execute("INSERT INTO task_events (task_id, kind, payload, created_at) VALUES (?, 'owner_admitted', ?, ?)",
+                     (tid, json.dumps({"db": str(db), "session_id": "s1"}), int(started_at)))
+    return tid
+
+
+def test_tick_escalates_running_card_without_progress_once(board, cfg, tmp_path):
+    now = time.time()
+    tid = _running(board, tmp_path, tool_at=now - cfg["stall_seconds"] - 60, started_at=now - 3600)
+    woke = board_ops.tick(board, cfg, now=now)
+    assert woke["action"] == "owner_card" and len(woke["task_ids"]) == 1
+    with closing(board_ops.connect(board)) as conn:
+        assert "沒有進展" in get_task(conn, woke["task_ids"][0]).title
+        assert any("owner 卡" in c.body for c in list_comments(conn, tid))
+    assert board_ops.tick(board, cfg, now=now + 60)["reason"] == "board active"
+    assert len(_owner_cards(board)) == 1
+
+
+def test_tick_leaves_running_card_with_recent_tool_result(board, cfg, tmp_path):
+    now = time.time()
+    _running(board, tmp_path, tool_at=now - 60, started_at=now - 3600)
+    assert board_ops.tick(board, cfg, now=now)["reason"] == "board active"
+    assert _owner_cards(board) == []

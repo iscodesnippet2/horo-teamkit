@@ -185,7 +185,7 @@ def gate_base(workdir: str) -> Optional[str]:
 
 def plan_init(board: str, preset: str, prefix: str, workdir: Optional[str], *, force_soul: bool = False,
               enable_default: bool = True, superpowers: Optional[bool] = None,
-              checks: Optional[list[str]] = None) -> Plan:
+              checks: Optional[list[str]] = None, spec_files: Optional[list[str]] = None) -> Plan:
     from hermes_cli.kanban_db import board_exists
     from hermes_cli.profiles import get_profile_dir, profile_exists
 
@@ -247,6 +247,10 @@ def plan_init(board: str, preset: str, prefix: str, workdir: Optional[str], *, f
         desired["checks"] = list(checks)
         if workdir and not desired.get("gate_base"):
             desired["gate_base"] = gate_base(workdir)
+    if spec_files:
+        desired["spec_files"] = list(spec_files)
+        if workdir:
+            desired["spec_root"] = str(Path(workdir).expanduser().resolve())
     if current_cfg is not None and bool(current_cfg.get("superpowers")) != superpowers:
         plan.notes.append(f"已有內容的 SOUL.md 不會改；用 hermes teamkit superpowers {'on' if superpowers else 'off'} "
                           f"--board {board} 加上或拿掉「## 方法」段")

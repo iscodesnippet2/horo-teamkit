@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -119,3 +120,88 @@ def on_task_blocked(task_id: str = "", board: Optional[str] = None, run_id: Opti
         board_ops.escalate_block(board, task_id, run_id, reason, cfg)
     except Exception as exc:
         log.warning("teamkit escalation for %s failed: %s", task_id, exc)
+
+
+CARD_TOOLS = ("kanban_show",)
+FILE_TOOLS = ("read_file", "terminal", "search_files", "execute_code")
+
+
+def _spec_result(tool_name: str, args: dict[str, Any], result: str) -> Optional[str]:
+    from . import spec
+
+    board = config.current_board(args)
+    cfg = config.load(board)
+    if not spec.enabled(cfg):
+        return None
+    state = spec.load_state(board)
+    if not state["history"]:
+        return None
+    if tool_name in CARD_TOOLS:
+        out = spec.rewrite_refs(result, state)
+        try:
+            created = float((json.loads(result).get("task") or {}).get("created_at") or 0)
+        except (ValueError, TypeError, AttributeError):
+            created = 0.0
+        banner = spec.card_banner(result, state, created) if created else ""
+        if banner:
+            out = f"{banner}\n\n{out}"
+        return out if out != result else None
+    if tool_name in FILE_TOOLS:
+        stale = spec.stale_text(result, state)
+        if not stale:
+            return None
+        rids = sorted({re.match(r"R-\d+", ref).group(0) for ref in stale}, key=lambda r: int(r[2:]))
+        notes = "\n".join(f"- {spec.current_note(state, rid)}" for rid in rids)
+        return f"{result}\n\nteamkit:上面內容引用了已作廢的規格版本({', '.join(stale)})。以現行版本為準：\n{notes}"
+    return None
+
+
+def on_tool_result(tool_name: str = "", args: Optional[dict[str, Any]] = None, result: Any = None,
+                   session_id: Optional[str] = None, **kwargs: Any) -> Optional[str]:
+    args = args if isinstance(args, dict) else {}
+    out = None
+    try:
+        out = checkpoint.on_command_result(tool_name=tool_name, args=args, result=result, session_id=session_id,
+                                           **kwargs)
+    except Exception as exc:
+        log.warning("teamkit checkpoint failed: %s", exc)
+    current = out if out is not None else result
+    if not isinstance(current, str):
+        return out
+    try:
+        rewritten = _spec_result(tool_name, args, current)
+    except Exception as exc:
+        log.warning("teamkit spec rewrite failed: %s", exc)
+        rewritten = None
+    return rewritten if rewritten is not None else out
+
+
+def pre_llm_call(is_first_turn: bool = False, **_: Any) -> Optional[dict[str, str]]:
+    if not is_first_turn:
+        return None
+    try:
+        from . import spec
+
+        board = config.current_board()
+        cfg = config.load(board)
+        if not spec.enabled(cfg):
+            return None
+        spec.sync(board, cfg)
+        state = spec.load_state(board)
+        parts = [spec.session_context(state, int(cfg.get("spec_context_bytes") or 4000))]
+        task_id = config.current_task()
+        if task_id:
+            from contextlib import closing
+
+            from hermes_cli.kanban_db import get_task
+
+            with closing(board_ops.connect(board)) as conn:
+                task = get_task(conn, task_id)
+            if task is not None:
+                parts.append(spec.card_banner(f"{task.title}\n{task.body or ''}", state,
+                                              float(task.created_at or 0)))
+        text = "\n\n".join(p for p in parts if p)
+        return {"context": text} if text else None
+    except Exception as exc:
+        log.warning("teamkit spec context failed: %s", exc)
+        return None

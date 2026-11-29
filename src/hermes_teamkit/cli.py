@@ -21,6 +21,8 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
     init.add_argument("--no-default-home", action="store_true", help="不改預設 home 的 config.yaml")
     init.add_argument("--check", action="append", dest="checks", metavar="CMD",
                       help="完成或送審前在卡片工作目錄跑的檢查指令，可重複；沒通過就擋下(閘門)")
+    init.add_argument("--spec", action="append", metavar="FILE",
+                      help="規格檔(相對 --workdir),可重複；以 `R-編號` 開頭的條目會被版本化，測試要用 `spec: R-n@版本` 綁定")
     init.add_argument("--superpowers", action=argparse.BooleanOptionalAction, default=None,
                       help="啟用改寫自 obra/superpowers 的 skill(預設沿用看板目前的設定，新看板關閉)")
     init.add_argument("--yes", action="store_true", help="照計畫寫入")
@@ -37,6 +39,10 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
     au.add_argument("--board", required=True)
     au.add_argument("--no-rerun", action="store_true", help="只看紀錄，不重跑檢查")
     au.add_argument("--json", action="store_true")
+    sc = sub.add_parser("spec", help="規格版本：現行條目、測試綁定與舊版本殘留")
+    sc.add_argument("action", choices=["status"])
+    sc.add_argument("--board", required=True)
+    sc.add_argument("--json", action="store_true")
     sp = sub.add_parser("superpowers", help="打開或關掉改寫自 obra/superpowers 的 skill(預設只列計畫)")
     sp.add_argument("state", choices=["on", "off"])
     sp.add_argument("--board", required=True)
@@ -88,6 +94,8 @@ def handle(args: argparse.Namespace) -> int:
             return 0
         print(f"\n完成。{args.name} 自己設定 model、fallback_providers 與 .env,再跑 hermes teamkit doctor --board {args.board}。")
         return 0
+    if command == "spec":
+        return _spec(args)
     if command == "audit":
         from . import audit
 
@@ -171,10 +179,35 @@ def _review(args: argparse.Namespace) -> int:
     return 0
 
 
+def _spec(args: argparse.Namespace) -> int:
+    from contextlib import closing
+
+    from . import spec
+
+    cfg = config.load(args.board)
+    if not spec.enabled(cfg):
+        print(f"teamkit: 看板 {args.board} 沒有設定 spec_files", file=sys.stderr)
+        return 2
+    changes = spec.sync(args.board, cfg)
+    state = spec.load_state(args.board)
+    with closing(board_ops.connect(args.board)) as conn:
+        found = spec.sweep(args.board, cfg, conn)
+    data = {"version": spec.version(state), "rules": {r: v["hash"] for r, v in state["rules"].items()},
+            "changed": sorted(state["history"]), "new_changes": changes, "leftovers": found}
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+    else:
+        print(f"規格版本 {data['version']}:{len(data['rules'])} 條，改過 {len(data['changed'])} 條")
+        for line in found:
+            print(f"- {line}")
+        print("沒有舊版本殘留" if not found else f"共 {len(found)} 處要處理")
+    return 1 if found else 0
+
+
 def _init(args: argparse.Namespace) -> int:
     plan = setup.plan_init(args.board, args.preset, args.prefix, args.workdir, force_soul=args.force_soul,
                            enable_default=not args.no_default_home, superpowers=args.superpowers,
-                           checks=args.checks)
+                           checks=args.checks, spec_files=args.spec)
     if not _run_plan(plan, args.yes):
         return 0
     print(f"\n完成。接著:\n  1. 每個 profile 設定 model、fallback_providers 與 .env\n"

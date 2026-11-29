@@ -94,6 +94,68 @@ def _failed(conn, owner: str) -> list[tuple]:
     ).fetchone()]
 
 
+def last_progress(conn, task_id: str, run_id: int, started_at: float) -> float:
+    import sqlite3
+
+    latest = float(started_at)
+    for (payload,) in conn.execute(
+            "SELECT payload FROM task_events WHERE task_id=? AND kind='owner_admitted' AND created_at>=? "
+            "ORDER BY id DESC LIMIT 1", (task_id, started_at)):
+        try:
+            data = json.loads(payload or "{}")
+            with closing(sqlite3.connect(f"file:{data['db']}?mode=ro", uri=True)) as sdb:
+                row = sdb.execute("SELECT MAX(timestamp) FROM messages WHERE session_id=? AND role='tool'",
+                                  (data["session_id"],)).fetchone()
+        except (ValueError, KeyError, TypeError, sqlite3.Error):
+            continue
+        if row and row[0]:
+            latest = max(latest, float(row[0]))
+    return latest
+
+
+def _stalled(conn, cfg: dict[str, Any], now: float) -> list[tuple]:
+    limit = int(cfg.get("stall_seconds") or 0)
+    if not limit:
+        return []
+    rows = conn.execute(
+        "SELECT t.id, t.title, t.assignee, r.id, r.started_at FROM tasks t "
+        "JOIN task_runs r ON r.id = (SELECT MAX(id) FROM task_runs WHERE task_id=t.id) "
+        "WHERE t.status='running' AND r.ended_at IS NULL AND (t.created_by IS NULL OR t.created_by != ?) "
+        "AND t.assignee != ?",
+        (config.CREATED_BY, cfg["owner"]),
+    ).fetchall()
+    stalled = []
+    for task_id, title, assignee, run_id, started_at in rows:
+        if conn.execute("SELECT 1 FROM tasks WHERE idempotency_key=? LIMIT 1",
+                        (f"teamkit-stall:{task_id}:{run_id}",)).fetchone():
+            continue
+        quiet = now - last_progress(conn, task_id, run_id, started_at)
+        if quiet >= limit:
+            stalled.append((task_id, title, assignee, run_id, int(quiet)))
+    return stalled
+
+
+def escalate_stall(conn, board: str, cfg: dict[str, Any], task_id: str, title: str, assignee: str,
+                   run_id: int, quiet: int) -> Optional[str]:
+    from hermes_cli.kanban_db import add_comment
+
+    body = "\n".join([
+        f"## 目的\n處理沒有進展的卡 {task_id}({title})。",
+        "## 已知事實",
+        f"- assignee: {assignee}",
+        f"- run: {run_id}",
+        f"- 已經 {quiet // 60} 分鐘沒有任何工具呼叫結果(worker 還在跑，但沒有在做事)。",
+        "## 做法\n先看該 profile 的 logs/agent.log 判斷是模型卡住還是指令在等。"
+        "卡住就改派給能做的 profile(必要時換模型)、把卡拆小重派，或自己完成；不要只是繼續等。",
+        f"## 完成條件\n{task_id} 重新有進展，或已改派、拆小、自己完成，並寫明理由。",
+        "## 回報\n留言在原卡與頂層卡。",
+    ])
+    card = _owner_card(conn, board, cfg, title=f"Owner: {task_id} {quiet // 60} 分鐘沒有進展 — {title}",
+                       body=body, key=f"teamkit-stall:{task_id}:{run_id}")
+    add_comment(conn, task_id, config.CREATED_BY, f"teamkit:{quiet // 60} 分鐘沒有工具呼叫結果，已開 owner 卡 {card}。")
+    return card
+
+
 def tick(board: str, cfg: dict[str, Any], now: Optional[float] = None) -> dict[str, Any]:
     now = time.time() if now is None else now
     result: dict[str, Any] = {"board": board, "action": "none"}
@@ -101,6 +163,15 @@ def tick(board: str, cfg: dict[str, Any], now: Optional[float] = None) -> dict[s
     if not cfg.get("owner"):
         result["reason"] = "no owner configured"
         return result
+    from . import spec
+
+    if spec.enabled(cfg):
+        spec.sync(board, cfg, now=now)
+        with closing(connect(board)) as conn:
+            found = spec.sweep(board, cfg, conn)
+            if found:
+                card = spec.escalate(board, cfg, conn, found)
+                result.update(spec_leftovers=len(found), spec_card=card)
     with closing(connect(board)) as conn:
         failed = _failed(conn, cfg["owner"])
     if failed:
@@ -111,6 +182,15 @@ def tick(board: str, cfg: dict[str, Any], now: Optional[float] = None) -> dict[s
         result.update(action="owner_card", task_ids=[c for c in cards if c])
         return result
     with closing(connect(board)) as conn:
+        stalled = _stalled(conn, cfg, now)
+        if stalled:
+            from . import review
+
+            cards = [escalate_stall(conn, board, cfg, *row) for row in stalled]
+            for task_id, _title, _assignee, _run, quiet in stalled:
+                review.log_event(board, type="stall", task=task_id, quiet=quiet)
+            result.update(action="owner_card", task_ids=[c for c in cards if c])
+            return result
         counts = _counts(conn)
         result["counts"] = counts
         if any(counts.get(s, 0) for s in ACTIVE):

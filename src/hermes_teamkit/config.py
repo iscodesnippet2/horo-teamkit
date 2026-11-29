@@ -18,6 +18,7 @@ DEFAULTS: dict[str, Any] = {
     "require_template": False,
     "protected_branches": ["main", "master"],
     "idle_seconds": 1200,
+    "stall_seconds": 900,
     "max_runtime_seconds": 5400,
     "research": False,
     "superpowers": False,
@@ -26,6 +27,10 @@ DEFAULTS: dict[str, Any] = {
     "gate_timeout": 600,
     "gate_waivers": [],
     "checkpoint_repeats": 3,
+    "spec_files": [],
+    "spec_root": None,
+    "spec_tests": ["*test_*.py", "*_test.py"],
+    "spec_context_bytes": 4000,
 }
 
 

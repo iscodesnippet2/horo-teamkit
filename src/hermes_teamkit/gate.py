@@ -90,14 +90,22 @@ def silencing(path: str, base: str) -> list[str]:
 
 def evaluate(tool_name: str, cfg: dict[str, Any], task: Optional[str], path: Optional[str] = None
              ) -> Optional[dict[str, Any]]:
+    from . import spec
+
     checks = [c for c in (cfg.get("checks") or []) if isinstance(c, str) and c.strip()]
-    if tool_name not in GATED_TOOLS or not checks or (task and task in (cfg.get("gate_waivers") or [])):
+    if tool_name not in GATED_TOOLS or not (checks or spec.enabled(cfg)) \
+            or (task and task in (cfg.get("gate_waivers") or [])):
         return None
     path = path or workspace()
     base = cfg.get("gate_base")
     problems = silencing(path, base) if base else []
     if problems:
         return {"result": "silenced", "problems": problems, "path": path}
+    if spec.enabled(cfg):
+        drift = spec.coverage(path, cfg)
+        if drift:
+            return {"result": "spec", "problems": drift, "path": path,
+                    "fingerprint": hashlib.sha1("\n".join(drift).encode("utf-8")).hexdigest()[:12]}
     failure = run_checks(path, checks, int(cfg.get("gate_timeout") or 600))
     if failure:
         return {"result": "fail", "path": path, **failure}
@@ -105,6 +113,10 @@ def evaluate(tool_name: str, cfg: dict[str, Any], task: Optional[str], path: Opt
 
 
 def message(record: dict[str, Any], owner: Optional[str]) -> str:
+    if record["result"] == "spec":
+        lines = "\n".join(f"- {p}" for p in record["problems"][:20])
+        return (f"teamkit 閘門：測試和規格的現行版本對不上，不能完成。\n{lines}\n"
+                "規格改了就照現行規則改測試，再把測試裡的 `spec:` 標記更新成現行版本。")
     if record["result"] == "silenced":
         lines = "\n".join(f"- {p}" for p in record["problems"])
         return (f"teamkit 閘門：這次變更讓檢查變寬鬆，不能完成。\n{lines}\n"

@@ -74,7 +74,22 @@ SOUL 不寫死「誰能開卡」,而是請 agent 看 `hermes teamkit status` 第
 | 看板閒置要叫醒 owner | `tick` 在沒有 ready、running、review 的卡，且閒置超過 `idle_seconds` 時開 owner 卡，每段閒置期只開一次 |
 | 完成要過閘門 | 設了 `checks` 時，`kanban_request_review` 與 `kanban_complete` 先在卡片工作目錄跑這些指令，有一條沒過就擋下，附上輸出與失敗指紋 |
 | 同一個失敗不能一直重試 | `terminal` 指令失敗時記下失敗指紋(最後幾行錯誤，數字不計);同一張卡同一個指紋達 `checkpoint_repeats`(預設 3)次，在結果附上檢查點提示並開 owner 卡；達兩倍時暫停這張卡的 `terminal`,要先擋住卡片或等 owner 決定 |
+| 規格和測試不能脫節 | 設了 `spec_files` 時，送審與完成前檢查每條規則(`R-編號` 開頭的條目)都有綁定**現行版本**的測試標記 `spec: R-n@版本`;規則一改，舊標記就對不上，閘門擋下 |
+| 舊版規格不會被當成現行 | 讀卡片或檔案時，引用已作廢版本的內容會附上現行版本；每個 session 第一輪注入改過的規則與優先順序；`tick` 把卡片、記憶、SOUL、文件裡的殘留列給 owner |
+| 卡住的 worker 會被發現 | 執行中的卡超過 `stall_seconds`(預設 900 秒)沒有任何工具結果，`tick` 開 owner 卡 |
 | 不能讓檢查變寬鬆 | 設了 `gate_base` 時，相對它新增 `# noqa`、`type: ignore`、`pytest.mark.skip` 等消音標記、改檢查設定檔，或測試函式變少，一律擋下；例外由 owner 把卡片 id 加進 `gate_waivers` |
+
+## 規格版本
+
+```bash
+hermes teamkit init --board dev --workdir ~/proj --spec SPEC.md --check "python3 -m pytest -q" --yes
+hermes teamkit spec status --board dev      # 現行規則、改過的規則、舊版本殘留；有殘留回傳 1
+```
+
+- 規格裡以 `R-編號:` 開頭的條目是規則，到下一條規則、標題或空行為止；內容一改，版本(雜湊)就變，舊版留在看板的 `spec-state.json`。
+- 測試用註解 `# spec: R-1@版本` 綁定規則的某個版本。
+- 優先順序(每個 session 都會看到):規格的現行版本和綁定它的測試，優先於記憶、舊卡片與交接摘要。
+- 限制：自動找得到的只有明確的 `R-n@版本` 引用和舊規則原文，改寫過的說法找不到；Hermes 在 session 開始時注入的記憶無法就地改寫，由第一輪注入的現行版本覆蓋，並由 `tick` 請 owner 刪掉。
 
 ## 完成閘門與稽核
 

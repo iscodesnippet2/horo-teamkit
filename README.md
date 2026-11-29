@@ -12,6 +12,7 @@ horo-teamkit is a horo-next plugin (horo-next 0.23.x only). It sets up roles, ro
 - **Completion gate** — `kanban_request_review` and `kanban_complete` run your checks (lint, types, tests) in the card's workspace first. A failing check blocks the call and hands back the output plus a failure fingerprint.
 - **Anti-silencing** — relative to a recorded base commit, new `# noqa` / `type: ignore` / `pytest.mark.skip` markers, edits to check config files, or fewer test functions are blocked unless the owner waives that card.
 - **Strategy checkpoint** — when the same command failure (same fingerprint) repeats 3 times on one card or session, the agent is told to change hypothesis or stop and report, and the owner gets a card. At 6, `terminal` is paused for that card until it is blocked or the owner decides. Works in kanban workers and in `hermes -z` oneshot sessions.
+- **Spec versioning** — rules in your spec (lines starting `R-12:`) are versioned by content hash. Tests bind to a version with a `spec: R-12@<hash>` marker, so when a rule changes the gate blocks completion until the tests are updated: the spec cannot drift silently. Old versions are kept out of the model's view — card reads and file reads that cite a retired version get the current text, every session's first turn lists changed rules with a precedence rule, and `tick` opens an owner card listing leftovers in open cards, profile memories, SOUL.md and docs.
 - **`teamkit audit`** — a read-only replay: did every done card pass the gate before completion, has the check list changed since, does it still pass now?
 
 What it does **not** do, and what we could and could not measure, is in [BENCHMARK.md](https://github.com/iscodesnippet2/horo-teamkit/blob/main/BENCHMARK.md). Short version: on our local-model benchmark the baseline team did not make the mistakes these controls target, so we have no before/after evidence that teamkit improves outcomes — only tests showing the controls fire.
@@ -63,6 +64,9 @@ Only in processes where teamkit is enabled.
 | Idle boards wake the owner | `tick` opens one owner card per idle period longer than `idle_seconds` |
 | Completion passes the gate | with `checks` set, review and complete run them first |
 | Checks cannot be loosened | with `gate_base` set, silencing markers, check-config edits and test removal are blocked; owner waives via `gate_waivers` |
+| Spec and tests cannot drift | with `spec_files` set, review and complete need every rule bound by a test marker of its current version |
+| Old spec versions are not shown as current | card/file tool results citing a retired version are annotated with the current text; each session starts with the changed rules; `tick` lists leftovers for the owner |
+| A stuck worker is noticed | `tick` opens an owner card when a running card has had no tool result for `stall_seconds` (default 900) |
 | The same failure is not retried forever | `checkpoint_repeats` (default 3): notice + owner card; at twice that, `terminal` pauses |
 
 ## Gate and audit
@@ -75,6 +79,28 @@ hermes teamkit audit --board dev            # exit 1 if anything is off; --no-re
 - Checks run in order (put fast ones first) via the shell in `HERMES_KANBAN_WORKSPACE` — only list commands you trust. With a git `--workdir`, the current HEAD is recorded as `gate_base`.
 - Every decision is appended to the board's `teamkit-events.jsonl` (`gate_pass`, `gate_fail`, `gate_silenced`, `command_fail`, `checkpoint`).
 - The gate guarantees evidence exists, not that it is sufficient: code that passes its own tests but breaks the spec still passes. That still needs a reviewer reading the spec.
+
+## Spec versioning
+
+```bash
+hermes teamkit init --board dev --workdir ~/proj --spec SPEC.md --check "python3 -m pytest -q" --yes
+hermes teamkit spec status --board dev      # current rules, changed rules, leftovers; exit 1 if any
+```
+
+```markdown
+- R-1: Parking costs 50 per started hour.
+- R-2: Re-entry within 10 minutes counts as the same visit.
+```
+
+```python
+def test_hourly_rate():
+    # spec: R-1@db18fdd8
+    ...
+```
+
+- A rule runs from its `R-n` line to the next rule, heading or blank line. Editing it changes its hash; the old version is kept in the board's `spec-state.json`.
+- Precedence, stated to every session: the current spec version and the tests bound to it win over memories, old cards and handoff notes.
+- Limits: only explicit `R-n@hash` references and verbatim old rule text are found automatically; paraphrases are not. Hermes memory injected at session start cannot be rewritten in place — the first-turn context overrides it and `tick` asks the owner to delete it.
 
 ## Tools, UI, review
 
