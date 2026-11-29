@@ -9,6 +9,7 @@ from typing import Any, Optional
 
 from . import board as board_ops
 from . import config
+from . import checkpoint, gate
 
 log = logging.getLogger(__name__)
 
@@ -71,7 +72,8 @@ def decide(tool_name: str, args: dict[str, Any], cfg: dict[str, Any], profile: s
     return None
 
 
-def pre_tool_call(tool_name: str = "", args: Optional[dict[str, Any]] = None, **_: Any) -> Optional[dict[str, Any]]:
+def pre_tool_call(tool_name: str = "", args: Optional[dict[str, Any]] = None, session_id: Optional[str] = None,
+                  **_: Any) -> Optional[dict[str, Any]]:
     args = args if isinstance(args, dict) else {}
     try:
         board = config.current_board(args)
@@ -79,6 +81,23 @@ def pre_tool_call(tool_name: str = "", args: Optional[dict[str, Any]] = None, **
         if cfg is None:
             return None
         profile = config.current_profile()
+        record = gate.evaluate(tool_name, cfg, config.current_task())
+        if record:
+            from . import review
+
+            review.log_event(board, type=f"gate_{record['result']}", profile=profile, tool=tool_name,
+                             task=config.current_task(), **{k: v for k, v in record.items() if k != "result"})
+            if record["result"] != "pass":
+                text = gate.message(record, cfg.get("owner"))
+                count = checkpoint.repeats(board, config.current_task(), record.get("fingerprint", ""))
+                if record.get("fingerprint") and checkpoint.limit(cfg) and count >= checkpoint.limit(cfg):
+                    text += "\n" + checkpoint.notice(count, record["fingerprint"], cfg.get("owner"))
+                return {"action": "block", "message": text}
+        key = config.checkpoint_key(session_id)
+        if tool_name == "terminal" and key not in (cfg.get("gate_waivers") or []):
+            stop = checkpoint.halted(board, cfg, key)
+            if stop:
+                return {"action": "block", "message": stop}
         directive = decide(tool_name, args, cfg, profile)
         if directive and directive.get("action") == "block":
             from . import review

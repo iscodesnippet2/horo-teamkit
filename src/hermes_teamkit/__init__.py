@@ -4,9 +4,9 @@ import logging
 from importlib import resources
 from pathlib import Path
 
-from . import cli, config, hooks, setup, tools
+from . import checkpoint, cli, config, hooks, setup, tools
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 TOOLSET = "teamkit"
 SKILLS = ("card-writing", "owner-ops", "research-gates")
@@ -29,6 +29,7 @@ def register(ctx) -> None:
     for name, schema in tools.SCHEMAS.items():
         ctx.register_tool(name=name, toolset=TOOLSET, schema=schema, handler=tools.HANDLERS[name])
     ctx.register_hook("pre_tool_call", hooks.pre_tool_call)
+    ctx.register_hook("transform_tool_result", checkpoint.on_command_result)
     ctx.register_hook("kanban_task_blocked", hooks.on_task_blocked)
     ctx.register_cli_command("teamkit", "多 profile 看板團隊工具", cli.setup_parser, cli.handle)
     root = Path(str(resources.files("hermes_teamkit").joinpath("skills")))

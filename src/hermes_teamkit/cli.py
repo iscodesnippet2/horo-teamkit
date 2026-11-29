@@ -19,6 +19,8 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
     init.add_argument("--workdir", help="看板預設工作目錄")
     init.add_argument("--force-soul", action="store_true", help="已有內容的 SOUL.md 也覆寫(先備份)")
     init.add_argument("--no-default-home", action="store_true", help="不改預設 home 的 config.yaml")
+    init.add_argument("--check", action="append", dest="checks", metavar="CMD",
+                      help="完成或送審前在卡片工作目錄跑的檢查指令，可重複；沒通過就擋下(閘門)")
     init.add_argument("--superpowers", action=argparse.BooleanOptionalAction, default=None,
                       help="啟用改寫自 obra/superpowers 的 skill(預設沿用看板目前的設定，新看板關閉)")
     init.add_argument("--yes", action="store_true", help="照計畫寫入")
@@ -31,6 +33,10 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
     add.add_argument("--force-soul", action="store_true", help="已有內容的 SOUL.md 也覆寫(先備份)")
     add.add_argument("--yes", action="store_true", help="照計畫寫入")
 
+    au = sub.add_parser("audit", help="查證已完成的卡：完成前有沒有通過閘門、現在重跑檢查還過不過")
+    au.add_argument("--board", required=True)
+    au.add_argument("--no-rerun", action="store_true", help="只看紀錄，不重跑檢查")
+    au.add_argument("--json", action="store_true")
     sp = sub.add_parser("superpowers", help="打開或關掉改寫自 obra/superpowers 的 skill(預設只列計畫)")
     sp.add_argument("state", choices=["on", "off"])
     sp.add_argument("--board", required=True)
@@ -82,6 +88,16 @@ def handle(args: argparse.Namespace) -> int:
             return 0
         print(f"\n完成。{args.name} 自己設定 model、fallback_providers 與 .env,再跑 hermes teamkit doctor --board {args.board}。")
         return 0
+    if command == "audit":
+        from . import audit
+
+        try:
+            data = audit.audit(args.board, rerun=not args.no_rerun)
+        except ValueError as exc:
+            print(f"teamkit: {exc}", file=sys.stderr)
+            return 2
+        print(json.dumps(data, ensure_ascii=False, indent=2) if args.json else audit.render(data))
+        return audit.exit_code(data)
     if command == "superpowers":
         try:
             plan = setup.plan_superpowers(args.board, args.state == "on")
@@ -157,7 +173,8 @@ def _review(args: argparse.Namespace) -> int:
 
 def _init(args: argparse.Namespace) -> int:
     plan = setup.plan_init(args.board, args.preset, args.prefix, args.workdir, force_soul=args.force_soul,
-                           enable_default=not args.no_default_home, superpowers=args.superpowers)
+                           enable_default=not args.no_default_home, superpowers=args.superpowers,
+                           checks=args.checks)
     if not _run_plan(plan, args.yes):
         return 0
     print(f"\n完成。接著:\n  1. 每個 profile 設定 model、fallback_providers 與 .env\n"

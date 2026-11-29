@@ -21,6 +21,11 @@ DEFAULTS: dict[str, Any] = {
     "max_runtime_seconds": 5400,
     "research": False,
     "superpowers": False,
+    "checks": [],
+    "gate_base": None,
+    "gate_timeout": 600,
+    "gate_waivers": [],
+    "checkpoint_repeats": 3,
 }
 
 
@@ -72,8 +77,19 @@ def current_profile() -> str:
 def current_board(args: Optional[dict[str, Any]] = None) -> Optional[str]:
     if args and isinstance(args.get("board"), str) and args["board"].strip():
         return args["board"].strip()
-    return os.environ.get("HERMES_KANBAN_BOARD") or None
+    if os.environ.get("HERMES_KANBAN_BOARD"):
+        return os.environ["HERMES_KANBAN_BOARD"]
+    try:
+        from hermes_cli.kanban_db import get_current_board
+
+        return get_current_board() or None
+    except Exception:
+        return None
 
 
 def current_task() -> Optional[str]:
     return os.environ.get("HERMES_KANBAN_TASK") or None
+
+
+def checkpoint_key(session_id: Optional[str] = None) -> str:
+    return current_task() or (f"session:{session_id}" if session_id else f"pid:{os.getpid()}")

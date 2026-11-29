@@ -4,19 +4,20 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "horo-teamkit"
-version = "0.1.0"
-description = "Run a team of Hermes profiles on one kanban board: owner escalation, reviewer routing, card templates, research ledger, 360-degree review."
+version = "0.2.0"
+description = "Run a team of Hermes profiles on one kanban board, with a harness-run completion gate, anti-silencing, strategy checkpoints and audit."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "istale" }]
-keywords = ["hermes", "agents", "kanban", "multi-agent"]
+keywords = ["hermes", "agents", "kanban", "multi-agent", "quality-gate"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Operating System :: MacOS",
     "Operating System :: POSIX :: Linux",
 ]
@@ -36,3 +37,6 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 hermes_teamkit = ["templates/*/*.md", "templates/*.md", "skills/*/SKILL.md", "skills/LICENSE-*", "web/*.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
