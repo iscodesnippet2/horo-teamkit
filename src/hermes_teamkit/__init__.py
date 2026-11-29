@@ -6,7 +6,7 @@ from pathlib import Path
 
 from . import checkpoint, cli, config, hooks, setup, tools
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 TOOLSET = "teamkit"
 SKILLS = ("card-writing", "owner-ops", "research-gates")

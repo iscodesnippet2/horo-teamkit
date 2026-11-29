@@ -1,6 +1,6 @@
 # horo-teamkit
 
-[繁體中文](README.zh-TW.md)
+[繁體中文](https://github.com/iscodesnippet2/horo-teamkit/blob/main/README.zh-TW.md)
 
 Run a team of [horo-next](https://pypi.org/project/horo-next/) (Hermes) profiles on one kanban board — and make the harness, not the model, decide when work is done.
 
@@ -14,7 +14,7 @@ horo-teamkit is a horo-next plugin (horo-next 0.23.x only). It sets up roles, ro
 - **Strategy checkpoint** — when the same command failure (same fingerprint) repeats 3 times on one card or session, the agent is told to change hypothesis or stop and report, and the owner gets a card. At 6, `terminal` is paused for that card until it is blocked or the owner decides. Works in kanban workers and in `hermes -z` oneshot sessions.
 - **`teamkit audit`** — a read-only replay: did every done card pass the gate before completion, has the check list changed since, does it still pass now?
 
-What it does **not** do, and what we could and could not measure, is in [BENCHMARK.md](BENCHMARK.md). Short version: on our local-model benchmark the baseline team did not make the mistakes these controls target, so we have no before/after evidence that teamkit improves outcomes — only tests showing the controls fire.
+What it does **not** do, and what we could and could not measure, is in [BENCHMARK.md](https://github.com/iscodesnippet2/horo-teamkit/blob/main/BENCHMARK.md). Short version: on our local-model benchmark the baseline team did not make the mistakes these controls target, so we have no before/after evidence that teamkit improves outcomes — only tests showing the controls fire.
 
 ## Install
 
@@ -99,4 +99,4 @@ pip install -e . pytest      # outside the macOS-protected folders above if a ga
 python -m pytest
 ```
 
-Benchmark kit and protocol: [`benchmark/`](benchmark/). Release process and trust model: [SECURITY.md](SECURITY.md) and [README.zh-TW.md](README.zh-TW.md#發佈).
+Benchmark kit and protocol: [`benchmark/`](https://github.com/iscodesnippet2/horo-teamkit/tree/main/benchmark). Release process and trust model: [SECURITY.md](https://github.com/iscodesnippet2/horo-teamkit/blob/main/SECURITY.md) and [README.zh-TW.md](https://github.com/iscodesnippet2/horo-teamkit/blob/main/README.zh-TW.md#發佈).
