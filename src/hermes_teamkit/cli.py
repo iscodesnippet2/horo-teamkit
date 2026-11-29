@@ -35,9 +35,10 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
     add.add_argument("--force-soul", action="store_true", help="已有內容的 SOUL.md 也覆寫(先備份)")
     add.add_argument("--yes", action="store_true", help="照計畫寫入")
 
-    au = sub.add_parser("audit", help="查證已完成的卡：完成前有沒有通過閘門、現在重跑檢查還過不過")
+    au = sub.add_parser("audit", help="查證已完成的卡(閘門紀錄、重跑檢查)並列出理由伯指標")
     au.add_argument("--board", required=True)
     au.add_argument("--no-rerun", action="store_true", help="只看紀錄，不重跑檢查")
+    au.add_argument("--days", type=float, help="只看最近幾天(預設全部)")
     au.add_argument("--json", action="store_true")
     sc = sub.add_parser("spec", help="規格版本：現行條目、測試綁定與舊版本殘留")
     sc.add_argument("action", choices=["status"])
@@ -100,7 +101,8 @@ def handle(args: argparse.Namespace) -> int:
         from . import audit
 
         try:
-            data = audit.audit(args.board, rerun=not args.no_rerun)
+            since = time.time() - args.days * 86400 if args.days else 0
+            data = audit.audit(args.board, rerun=not args.no_rerun, since=since)
         except ValueError as exc:
             print(f"teamkit: {exc}", file=sys.stderr)
             return 2

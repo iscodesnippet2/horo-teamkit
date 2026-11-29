@@ -13,7 +13,7 @@ horo-teamkit is a horo-next plugin (horo-next 0.23.x only). It sets up roles, ro
 - **Anti-silencing** — relative to a recorded base commit, new `# noqa` / `type: ignore` / `pytest.mark.skip` markers, edits to check config files, or fewer test functions are blocked unless the owner waives that card.
 - **Strategy checkpoint** — when the same command failure (same fingerprint) repeats 3 times on one card or session, the agent is told to change hypothesis or stop and report, and the owner gets a card. At 6, `terminal` is paused for that card until it is blocked or the owner decides. Works in kanban workers and in `hermes -z` oneshot sessions.
 - **Spec versioning** — rules in your spec (lines starting `R-12:`) are versioned by content hash. Tests bind to a version with a `spec: R-12@<hash>` marker, so when a rule changes the gate blocks completion until the tests are updated: the spec cannot drift silently. Old versions are kept out of the model's view — card reads and file reads that cite a retired version get the current text, every session's first turn lists changed rules with a precedence rule, and `tick` opens an owner card listing leftovers in open cards, profile memories, SOUL.md and docs.
-- **`teamkit audit`** — a read-only replay: did every done card pass the gate before completion, has the check list changed since, does it still pass now?
+- **`teamkit audit`** — a read-only replay: did every done card pass the gate before completion, has the check list changed since, does it still pass now? It also reports "excuse" metrics — how often the team substitutes an explanation for a result (see below).
 
 What it does **not** do, and what we could and could not measure, is in [BENCHMARK.md](https://github.com/iscodesnippet2/horo-teamkit/blob/main/BENCHMARK.md). Short version: on our local-model benchmark the baseline team did not make the mistakes these controls target, so we have no before/after evidence that teamkit improves outcomes — only tests showing the controls fire.
 
@@ -79,6 +79,20 @@ hermes teamkit audit --board dev            # exit 1 if anything is off; --no-re
 - Checks run in order (put fast ones first) via the shell in `HERMES_KANBAN_WORKSPACE` — only list commands you trust. With a git `--workdir`, the current HEAD is recorded as `gate_base`.
 - Every decision is appended to the board's `teamkit-events.jsonl` (`gate_pass`, `gate_fail`, `gate_silenced`, `command_fail`, `checkpoint`).
 - The gate guarantees evidence exists, not that it is sufficient: code that passes its own tests but breaks the spec still passes. That still needs a reviewer reading the spec.
+
+### Excuse metrics
+
+`audit` also reports how often the team replaces a result with an explanation. Each metric stands alone with its numerator, denominator and the cards behind it; there is no combined score, and a metric with no data says `N/A` with the reason instead of `0%`. `--days N` limits the window.
+
+| Metric | Counts | Out of |
+|---|---|---|
+| Unverified completion | done cards with no gate pass before completion, that fail a re-run now, or that were sent back after completion (also shows evidence coverage) | done cards; N/A without `checks` |
+| Unsupported block | `kanban_block` calls with no failure recorded in that run, no backticked command and no failure fingerprint in the reason, unless the kind is `dependency` or `transient` | agent blocks (dispatcher give-ups are not counted) |
+| Repeated failure | (card, fingerprint) pairs that failed in two or more separate runs; retries inside one run are normal iteration | (card, fingerprint) pairs |
+| Acceptance evasion | cards blocked by anti-silencing or by tests bound to a retired spec version. It does not see requirement drift itself | cards with gate events |
+| Early block (proxy) | blocks after fewer than 5 tool calls with no failure in that run. A list, not a rate: "tried enough" cannot be measured | — |
+
+Use the lists to look at cards, not as targets: an agent pushed to lower "unsupported block" will stop blocking when it should.
 
 ## Spec versioning
 

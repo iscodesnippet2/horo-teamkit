@@ -6,7 +6,7 @@ from pathlib import Path
 
 from . import cli, config, hooks, setup, tools
 
-__version__ = "0.3.0.dev0"
+__version__ = "0.3.0.dev1"
 
 TOOLSET = "teamkit"
 SKILLS = ("card-writing", "owner-ops", "research-gates")

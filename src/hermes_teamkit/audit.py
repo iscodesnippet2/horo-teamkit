@@ -5,10 +5,10 @@ from contextlib import closing
 from typing import Any
 
 from . import board as board_ops
-from . import config, gate, review
+from . import config, excuses, gate, review
 
 
-def audit(board: str, rerun: bool = True) -> dict[str, Any]:
+def audit(board: str, rerun: bool = True, since: float = 0) -> dict[str, Any]:
     cfg = config.load(board)
     if cfg is None:
         raise ValueError(f"看板 {board} 沒有 teamkit.yaml")
@@ -21,8 +21,9 @@ def audit(board: str, rerun: bool = True) -> dict[str, Any]:
     with closing(board_ops.connect(board)) as conn:
         rows = conn.execute(
             "SELECT id, title, assignee, completed_at, workspace_path FROM tasks "
-            "WHERE status = 'done' AND (created_by IS NULL OR created_by != ?) ORDER BY completed_at",
-            (config.CREATED_BY,),
+            "WHERE status = 'done' AND (created_by IS NULL OR created_by != ?) AND COALESCE(completed_at, 0) >= ? "
+            "ORDER BY completed_at",
+            (config.CREATED_BY, since),
         ).fetchall()
     cards, findings = [], []
     for task_id, title, assignee, completed_at, path in rows:
@@ -41,7 +42,8 @@ def audit(board: str, rerun: bool = True) -> dict[str, Any]:
         cards.append(card)
     waived = list(cfg.get("gate_waivers") or [])
     return {"board": board, "checks": checks, "waivers": waived, "cards": cards, "findings": findings,
-            "blocked": sum(1 for e in events if e.get("type") in ("gate_fail", "gate_silenced"))}
+            "blocked": sum(1 for e in events if e.get("type") in ("gate_fail", "gate_silenced")),
+            "excuses": excuses.report(board, cards, checks, since)}
 
 
 def render(data: dict[str, Any]) -> str:
@@ -50,6 +52,8 @@ def render(data: dict[str, Any]) -> str:
     if data["waivers"]:
         lines.append(f"例外卡：{', '.join(data['waivers'])}")
     lines += [f"- {f}" for f in data["findings"]] or ["沒有發現問題。"]
+    if data.get("excuses"):
+        lines += ["", excuses.render(data["excuses"])]
     return "\n".join(lines)
 
 
