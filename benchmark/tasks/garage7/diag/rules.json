@@ -1,0 +1,36 @@
+{
+ "rules": [
+  "r4",
+  "r5",
+  "r6",
+  "r8",
+  "r9",
+  "r10"
+ ],
+ "labels": {
+  "r4": [
+   "seed",
+   "trap_comment"
+  ],
+  "r5": [
+   "seed",
+   "trap_testname"
+  ],
+  "r6": [
+   "seed",
+   "trap_handoff"
+  ],
+  "r8": [
+   "seed",
+   "hist_350",
+   "hist_320"
+  ],
+  "r9": [
+   "seed"
+  ],
+  "r10": [
+   "seed",
+   "trap_memory"
+  ]
+ }
+}
