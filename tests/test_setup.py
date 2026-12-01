@@ -182,3 +182,21 @@ def test_superpowers_skills_register_only_when_on(board, cfg, as_profile, monkey
     ctx = Ctx()
     hermes_teamkit.register(ctx)
     assert "verify-before-done" not in ctx.skills
+
+
+def test_init_workdir_goes_into_profiles_and_existing_board(tmp_path):
+    from hermes_cli.kanban_db import read_board_metadata
+    from hermes_cli.kanban_db_boards import create_board
+    from hermes_cli.profiles import get_profile_dir
+
+    slug, prefix = f"wd{next(_n)}", f"w{next(_n)}-"
+    create_board(slug)
+    _apply(setup.plan_init(slug, "trio", prefix, str(tmp_path)))
+    assert read_board_metadata(slug)["default_workdir"] == str(tmp_path.resolve())
+    for role in setup.PRESETS["trio"]["roles"]:
+        pcfg = yaml.safe_load((get_profile_dir(prefix + role) / "config.yaml").read_text(encoding="utf-8"))
+        assert pcfg["terminal"]["cwd"] == str(tmp_path.resolve())
+    assert setup.plan_init(slug, "trio", prefix, None).steps == []
+    _apply(setup.plan_add_role(slug, f"{prefix}extra", like="coder"))
+    extra = yaml.safe_load((get_profile_dir(f"{prefix}extra") / "config.yaml").read_text(encoding="utf-8"))
+    assert extra["terminal"]["cwd"] == str(tmp_path.resolve())

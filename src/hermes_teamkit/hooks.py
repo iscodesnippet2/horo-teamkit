@@ -40,7 +40,7 @@ def _commit_dir(command: str, args: dict[str, Any]) -> Optional[str]:
     for key in ("workdir", "cwd"):
         if isinstance(args.get(key), str) and args[key]:
             return args[key]
-    return os.environ.get("HERMES_KANBAN_WORKSPACE") or os.getcwd()
+    return config.workspace(config.current_board(args))
 
 
 def decide(tool_name: str, args: dict[str, Any], cfg: dict[str, Any], profile: str) -> Optional[dict[str, Any]]:
@@ -82,7 +82,7 @@ def pre_tool_call(tool_name: str = "", args: Optional[dict[str, Any]] = None, se
         if cfg is None:
             return None
         profile = config.current_profile()
-        record = gate.evaluate(tool_name, cfg, config.current_task())
+        record = gate.evaluate(tool_name, cfg, config.current_task(), config.workspace(board))
         if record:
             from . import review
 

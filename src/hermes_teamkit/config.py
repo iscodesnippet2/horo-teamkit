@@ -79,17 +79,47 @@ def current_profile() -> str:
         return "default"
 
 
+def profile_board(profile: Optional[str] = None) -> Optional[str]:
+    try:
+        from hermes_cli.kanban_db_boards import list_boards
+    except Exception:
+        return None
+    profile = profile or current_profile()
+    found = []
+    for meta in list_boards(include_archived=False):
+        cfg = load(meta.get("slug"))
+        if cfg and profile in (cfg.get("roles") or []):
+            found.append(meta["slug"])
+    return found[0] if len(found) == 1 else None
+
+
 def current_board(args: Optional[dict[str, Any]] = None) -> Optional[str]:
     if args and isinstance(args.get("board"), str) and args["board"].strip():
         return args["board"].strip()
-    if os.environ.get("HERMES_KANBAN_BOARD"):
-        return os.environ["HERMES_KANBAN_BOARD"]
+    owned = profile_board()
+    if owned:
+        return owned
     try:
         from hermes_cli.kanban_db import get_current_board
 
         return get_current_board() or None
     except Exception:
         return None
+
+
+def workspace(board: Optional[str] = None) -> str:
+    if os.environ.get("HERMES_KANBAN_WORKSPACE"):
+        return os.environ["HERMES_KANBAN_WORKSPACE"]
+    if board:
+        try:
+            from hermes_cli.kanban_db import read_board_metadata
+
+            workdir = read_board_metadata(board).get("default_workdir")
+            if workdir and Path(workdir).is_dir():
+                return str(workdir)
+        except Exception:
+            pass
+    return os.getcwd()
 
 
 def current_task() -> Optional[str]:

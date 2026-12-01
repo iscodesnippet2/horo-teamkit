@@ -6,7 +6,7 @@ from pathlib import Path
 
 from . import cli, config, hooks, setup, tools
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 
 TOOLSET = "teamkit"
 SKILLS = ("card-writing", "owner-ops", "research-gates")
@@ -14,9 +14,7 @@ SKILLS = ("card-writing", "owner-ops", "research-gates")
 
 def superpowers_on() -> bool:
     try:
-        from hermes_cli.kanban_db import get_current_board
-
-        cfg = config.load(get_current_board())
+        cfg = config.load(config.current_board())
         return bool(cfg and cfg.get("superpowers") and config.current_profile() in cfg["roles"])
     except Exception:
         return False

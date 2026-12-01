@@ -22,6 +22,8 @@ hermes teamkit init --board lab --preset research --prefix lab- --workdir ~/work
 
 - 建立看板。
 - 建立每個角色的 profile,並寫入 SOUL.md。已經有內容的 SOUL 會保留，加 `--force-soul` 才覆寫。
+- 把每個 profile 的 `terminal.cwd` 設成看板工作目錄(`--workdir`,沒給時用看板既有的 `default_workdir`;給了新的 `--workdir` 會一併更新看板)。
+- 每個 profile 只屬於一個團隊:teamkit 先從列出這個 profile 的 `teamkit.yaml` 判定看板，再看 Hermes 的目前看板或 `HERMES_KANBAN_BOARD`。gateway 啟動時帶著別的看板，也不會把閘門事件、檢查點與 ledger 記錯看板。
 - 調整每個 profile 的 config.yaml:`agent.max_turns=250`、`approvals.single_query_mode=deny`、開啟記憶，並啟用 teamkit。
 - 在預設 home 啟用 teamkit,並把 `kanban.auto_decompose` 設為 false。不想動預設 home 就加 `--no-default-home`。
 - 寫入看板的 `teamkit.yaml`。
@@ -160,7 +162,7 @@ hermes teamkit superpowers on --board <看板> --yes     # 照計畫寫入；off
 hermes teamkit init --board <看板> --preset trio --superpowers --yes   # 新看板直接打開
 ```
 
-打開後，看板上的角色才會載入這兩個 skill,每份 SOUL.md 結尾會多一段「## 方法」,指示該角色何時使用(owner 用 `card-plans`;其他角色在送審、通過或完成前用 `verify-before-done`)。關閉時拿掉這一段，改動前都先備份。skill 依目前看板(`HERMES_KANBAN_BOARD`,沒有時用 `hermes kanban boards switch` 選的看板)判斷要不要載入，正在跑的 worker 要等下一次派工才會換。
+打開後，看板上的角色才會載入這兩個 skill,每份 SOUL.md 結尾會多一段「## 方法」,指示該角色何時使用(owner 用 `card-plans`;其他角色在送審、通過或完成前用 `verify-before-done`)。關閉時拿掉這一段，改動前都先備份。skill 依 profile 所屬看板(`teamkit.yaml` 的 roles;找不到時才用 Hermes 的目前看板)判斷要不要載入，正在跑的 worker 要等下一次派工才會換。
 
 Hermes 已內建的 `test-driven-development`、`systematic-debugging`、`requesting-code-review` 也改編自 Superpowers,不重複收錄。需要真人回答的 skill(brainstorming、finishing-a-development-branch 等)與由單一 session 跑完整份計畫的 skill(subagent-driven-development、executing-plans)不適合看板自主運作，沒有收錄。
 

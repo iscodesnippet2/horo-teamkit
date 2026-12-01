@@ -147,10 +147,13 @@ def plugin_enabled(cfg: dict[str, Any]) -> bool:
     return PLUGIN in enabled and PLUGIN not in disabled
 
 
-def config_changes(cfg: dict[str, Any], *, profile_settings: bool, default_home: bool) -> list[tuple[tuple[str, ...], Any]]:
+def config_changes(cfg: dict[str, Any], *, profile_settings: bool, default_home: bool,
+                   workdir: Optional[str] = None) -> list[tuple[tuple[str, ...], Any]]:
     changes: list[tuple[tuple[str, ...], Any]] = []
     if profile_settings:
         changes += [(path, value) for path, value in PROFILE_SETTINGS if _get(cfg, path) != value]
+    if workdir and _get(cfg, ("terminal", "cwd")) != workdir:
+        changes.append((("terminal", "cwd"), workdir))
     if not plugin_enabled(cfg):
         enabled = [p for p in (_get(cfg, ("plugins", "enabled")) or []) if p != PLUGIN] + [PLUGIN]
         changes.append((("plugins", "enabled"), enabled))
@@ -176,6 +179,12 @@ class Plan:
         self.steps.append(Step(describe, apply))
 
 
+def board_workdir(board: str) -> Optional[str]:
+    from hermes_cli.kanban_db import read_board_metadata
+
+    return read_board_metadata(board).get("default_workdir") or None
+
+
 def gate_base(workdir: str) -> Optional[str]:
     import subprocess
 
@@ -198,12 +207,22 @@ def plan_init(board: str, preset: str, prefix: str, workdir: Optional[str], *, f
     if superpowers is None:
         superpowers = bool((current_cfg or {}).get("superpowers"))
 
+    workdir = str(Path(workdir).expanduser().resolve()) if workdir else None
     if not board_exists(board):
         def make_board() -> None:
             from hermes_cli.kanban_db_boards import create_board
 
             create_board(board, default_workdir=workdir)
         plan.add(f"建立看板 {board}" + (f"(default_workdir={workdir})" if workdir else ""), make_board)
+    else:
+        current_workdir = board_workdir(board)
+        if workdir and workdir != current_workdir:
+            def set_workdir() -> None:
+                from hermes_cli.kanban_db_boards import write_board_metadata
+
+                write_board_metadata(board, default_workdir=workdir)
+            plan.add(f"看板 {board} 的 default_workdir: {current_workdir or '(未設)'} → {workdir}", set_workdir)
+        workdir = workdir or current_workdir
 
     for role, name in names.items():
         if not profile_exists(name):
@@ -224,11 +243,12 @@ def plan_init(board: str, preset: str, prefix: str, workdir: Optional[str], *, f
             plan.add(f"寫入 {name}/SOUL.md" + ("(覆寫，先備份)" if current.strip() else ""), write_soul)
         elif current.strip() and current.strip() != soul.strip():
             plan.notes.append(f"保留 {name}/SOUL.md:和目前的範本不同，要覆寫加 --force-soul")
-        changes = config_changes(read_yaml(pdir / "config.yaml"), profile_settings=True, default_home=False)
+        changes = config_changes(read_yaml(pdir / "config.yaml"), profile_settings=True, default_home=False,
+                                 workdir=workdir)
         if changes or not profile_exists(name):
             plan.add(f"更新 {name}/config.yaml: " + ", ".join(".".join(p) for p, _ in
                                                               (changes or list(PROFILE_SETTINGS))),
-                     _config_writer(name, stamp, profile_settings=True, default_home=False))
+                     _config_writer(name, stamp, profile_settings=True, default_home=False, workdir=workdir))
 
     if enable_default:
         changes = config_changes(read_yaml(get_profile_dir("default") / "config.yaml"),
@@ -250,7 +270,7 @@ def plan_init(board: str, preset: str, prefix: str, workdir: Optional[str], *, f
     if spec_files:
         desired["spec_files"] = list(spec_files)
         if workdir:
-            desired["spec_root"] = str(Path(workdir).expanduser().resolve())
+            desired["spec_root"] = workdir
     if current_cfg is not None and bool(current_cfg.get("superpowers")) != superpowers:
         plan.notes.append(f"已有內容的 SOUL.md 不會改；用 hermes teamkit superpowers {'on' if superpowers else 'off'} "
                           f"--board {board} 加上或拿掉「## 方法」段")
@@ -295,10 +315,12 @@ def plan_add_role(board: str, name: str, like: Optional[str] = None, *, creator:
         plan.add(f"寫入 {name}/SOUL.md({source})", write_soul)
     elif current.strip() != soul.strip():
         plan.notes.append(f"保留 {name}/SOUL.md:和範本不同，要覆寫加 --force-soul")
-    changes = config_changes(read_yaml(get_profile_dir(name) / "config.yaml"), profile_settings=True, default_home=False)
+    workdir = board_workdir(board)
+    changes = config_changes(read_yaml(get_profile_dir(name) / "config.yaml"), profile_settings=True, default_home=False,
+                             workdir=workdir)
     if changes or not profile_exists(name):
         plan.add(f"更新 {name}/config.yaml: " + ", ".join(".".join(p) for p, _ in (changes or list(PROFILE_SETTINGS))),
-                 _config_writer(name, stamp, profile_settings=True, default_home=False))
+                 _config_writer(name, stamp, profile_settings=True, default_home=False, workdir=workdir))
     desired = {**cfg, "roles": list(cfg["roles"]) + ([name] if name not in cfg["roles"] else [])}
     if creator:
         desired["card_creators"] = sorted(set(cfg.get("card_creators") or []) | {name})
@@ -337,13 +359,14 @@ def plan_superpowers(board: str, on: bool) -> Plan:
     return plan
 
 
-def _config_writer(name: str, stamp: str, *, profile_settings: bool, default_home: bool) -> Callable[[], None]:
+def _config_writer(name: str, stamp: str, *, profile_settings: bool, default_home: bool,
+                   workdir: Optional[str] = None) -> Callable[[], None]:
     def write() -> None:
         from hermes_cli.profiles import get_profile_dir
 
         path = get_profile_dir(name) / "config.yaml"
         data = read_yaml(path)
-        changes = config_changes(data, profile_settings=profile_settings, default_home=default_home)
+        changes = config_changes(data, profile_settings=profile_settings, default_home=default_home, workdir=workdir)
         if not changes:
             return
         backup(path, stamp)
@@ -407,6 +430,9 @@ def doctor(board: str, now: Optional[float] = None) -> list[Finding]:
             problems.append("沒有 fallback_providers")
         if not (pdir / ".env").is_file():
             problems.append("沒有 .env(profile 不讀預設 home 的 .env)")
+        workdir = board_workdir(board)
+        if workdir and _get(pcfg, ("terminal", "cwd")) != workdir:
+            problems.append(f"terminal.cwd={_get(pcfg, ('terminal', 'cwd'))!r}(看板工作目錄是 {workdir!r})")
         level = "FAIL" if any("plugin" in p or "SOUL" in p for p in problems) else ("WARN" if problems else "OK")
         out.append(Finding(level, f"{name}: " + ("; ".join(problems) if problems else "設定齊全")))
     dcfg = read_yaml(get_profile_dir("default") / "config.yaml")

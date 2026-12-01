@@ -1,6 +1,6 @@
 import subprocess
 
-from hermes_teamkit import hooks
+from hermes_teamkit import config, hooks
 
 CFG = {"owner": "o", "reviewer": "r", "card_creators": ["c"], "require_template": False,
        "protected_branches": ["main"]}
@@ -44,3 +44,29 @@ def test_other_commands_pass(tmp_path):
 def test_pre_tool_call_ignores_boards_without_config(monkeypatch):
     monkeypatch.setenv("HERMES_KANBAN_BOARD", "no-such-board")
     assert hooks.pre_tool_call("kanban_create", {}) is None
+
+
+def test_board_comes_from_the_profiles_team_not_the_gateway_env(board, monkeypatch):
+    from hermes_cli import kanban_db as kb
+    from hermes_cli.kanban_db_boards import create_board
+
+    other = f"{board}x"
+    create_board(other)
+    config.save(board, {**config.DEFAULTS, "owner": "solo-owner", "roles": ["solo-owner"]})
+    monkeypatch.setenv("HERMES_KANBAN_BOARD", other)
+    monkeypatch.setattr(config, "current_profile", lambda: "solo-owner")
+    assert config.current_board() == board
+    assert config.current_board({"board": other}) == other
+    monkeypatch.setattr(config, "current_profile", lambda: "stranger")
+    with kb.scoped_current_board(board):
+        assert config.current_board() == board
+
+
+def test_workspace_falls_back_to_board_workdir_outside_a_worker(board, monkeypatch, tmp_path):
+    from hermes_cli.kanban_db_boards import write_board_metadata
+
+    monkeypatch.delenv("HERMES_KANBAN_WORKSPACE", raising=False)
+    write_board_metadata(board, default_workdir=str(tmp_path))
+    assert config.workspace(board) == str(tmp_path)
+    monkeypatch.setenv("HERMES_KANBAN_WORKSPACE", "/worker/ws")
+    assert config.workspace(board) == "/worker/ws"
