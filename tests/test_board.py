@@ -30,6 +30,17 @@ def test_block_escalates_once_per_open_card(board, cfg):
         assert any("still" in c.body for c in list_comments(conn, first))
 
 
+def test_owner_cards_outrank_every_open_card(board, cfg):
+    _task(board, priority=300)
+    done = _task(board, priority=900)
+    with closing(board_ops.connect(board)) as conn:
+        complete_task(conn, done, result="ok")
+    first = board_ops.escalate_block(board, _task(board), 1, "x", cfg)
+    second = board_ops.escalate_block(board, _task(board), 1, "y", cfg)
+    with closing(board_ops.connect(board)) as conn:
+        assert get_task(conn, first).priority == get_task(conn, second).priority == 301
+
+
 def test_owner_and_teamkit_cards_do_not_escalate(board, cfg):
     own = _task(board, assignee="t-owner")
     assert board_ops.escalate_block(board, own, 1, "x", cfg) is None
@@ -119,3 +130,22 @@ def test_tick_leaves_running_card_with_recent_tool_result(board, cfg, tmp_path):
     _running(board, tmp_path, tool_at=now - 60, started_at=now - 3600)
     assert board_ops.tick(board, cfg, now=now)["reason"] == "board active"
     assert _owner_cards(board) == []
+
+
+def test_tick_escalates_triage_card_without_waiting_for_idle(board, cfg):
+    _task(board)
+    tid = _task(board, title="vague", triage=True)
+    first = board_ops.tick(board, cfg)
+    assert first["action"] == "owner_card" and len(first["task_ids"]) == 1
+    with closing(board_ops.connect(board)) as conn:
+        card = get_task(conn, first["task_ids"][0])
+        assert card.assignee == "t-owner" and "開卡時就放在 triage" in card.body
+        complete_task(conn, card.id, result="later")
+    assert board_ops.tick(board, cfg)["reason"] == "board active"
+    with closing(board_ops.connect(board)) as conn, conn:
+        conn.execute("INSERT INTO task_events (task_id, kind, payload, created_at) "
+                     "VALUES (?, 'block_loop_detected', '{}', ?)", (tid, int(time.time())))
+    again = board_ops.tick(board, cfg)
+    with closing(board_ops.connect(board)) as conn:
+        assert "反覆擋卡" in get_task(conn, again["task_ids"][0]).body
+    assert len(_owner_cards(board)) == 2

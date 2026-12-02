@@ -200,3 +200,32 @@ def test_init_workdir_goes_into_profiles_and_existing_board(tmp_path):
     _apply(setup.plan_add_role(slug, f"{prefix}extra", like="coder"))
     extra = yaml.safe_load((get_profile_dir(f"{prefix}extra") / "config.yaml").read_text(encoding="utf-8"))
     assert extra["terminal"]["cwd"] == str(tmp_path.resolve())
+
+
+def test_enable_tick_installs_one_cron_entry_and_documents_it_in_owner_soul(monkeypatch, tmp_path):
+    from hermes_cli.profiles import get_profile_dir
+
+    store = {"tab": "MAILTO=me\n"}
+    monkeypatch.setattr(setup, "read_crontab", lambda: store["tab"])
+    monkeypatch.setattr(setup, "write_crontab", lambda text: store.update(tab=text))
+    monkeypatch.setattr(setup, "hermes_bin", lambda: "/opt/my tools/hermes")
+    slug, prefix = f"tk{next(_n)}", f"k{next(_n)}-"
+    _apply(setup.plan_init(slug, "trio", prefix, str(tmp_path), tick_minutes=5))
+    lines = store["tab"].splitlines()
+    assert lines[:2] == ["MAILTO=me", setup.tick_marker(slug)]
+    assert lines[2].startswith("*/5 ") and f"'/opt/my tools/hermes' --profile {prefix}planner teamkit tick" in lines[2]
+    assert list(config.board_path(slug).glob("crontab.bak-*"))
+    owner = (get_profile_dir(f"{prefix}planner") / "SOUL.md").read_text(encoding="utf-8")
+    assert owner.count("## 排程") == 1 and lines[2] in owner
+    assert "## 排程" not in (get_profile_dir(f"{prefix}coder") / "SOUL.md").read_text(encoding="utf-8")
+    assert setup.plan_init(slug, "trio", prefix, None, tick_minutes=5).steps == []
+
+    _apply(setup.plan_init(slug, "trio", prefix, None, tick_minutes=10))
+    assert store["tab"].count(setup.tick_marker(slug)) == 1 and "*/10 " in store["tab"] and "*/5 " not in store["tab"]
+    owner = (get_profile_dir(f"{prefix}planner") / "SOUL.md").read_text(encoding="utf-8")
+    assert owner.count("## 排程") == 1 and "*/10 " in owner and "*/5 " not in owner
+    assert not any("crontab" in f.message for f in setup.doctor(slug))
+    store["tab"] = ""
+    assert any(f.level == "WARN" and "crontab" in f.message for f in setup.doctor(slug))
+    with pytest.raises(ValueError):
+        setup.plan_init(slug, "trio", prefix, None, tick_minutes=0)

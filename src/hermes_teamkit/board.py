@@ -21,6 +21,8 @@ def connect(board: str):
 def _owner_card(conn, board: str, cfg: dict[str, Any], *, title: str, body: str, key: str) -> Optional[str]:
     from hermes_cli.kanban_db import create_task
 
+    top = conn.execute(f"SELECT MAX(priority) FROM tasks WHERE status NOT IN {CLOSED} "
+                       "AND (created_by IS NULL OR created_by != ?)", (config.CREATED_BY,)).fetchone()[0]
     return create_task(
         conn,
         title=title[:200],
@@ -29,6 +31,7 @@ def _owner_card(conn, board: str, cfg: dict[str, Any], *, title: str, body: str,
         created_by=config.CREATED_BY,
         idempotency_key=key,
         max_runtime_seconds=cfg["max_runtime_seconds"],
+        priority=max(top or 0, 0) + 1,
         board=board,
     )
 
@@ -156,6 +159,45 @@ def escalate_stall(conn, board: str, cfg: dict[str, Any], task_id: str, title: s
     return card
 
 
+TRIAGE_EVENTS = ("created", "block_loop_detected")
+
+
+def _triaged(conn) -> list[tuple]:
+    rows = conn.execute(
+        "SELECT t.id, t.title, t.assignee, "
+        f"(SELECT MAX(e.id) FROM task_events e WHERE e.task_id=t.id AND e.kind IN {TRIAGE_EVENTS}) FROM tasks t "
+        "WHERE t.status='triage' AND (t.created_by IS NULL OR t.created_by != ?)",
+        (config.CREATED_BY,),
+    ).fetchall()
+    return [r for r in rows if not conn.execute("SELECT 1 FROM tasks WHERE idempotency_key=? LIMIT 1",
+                                                (f"teamkit-triage:{r[0]}:{r[3] or 0}",)).fetchone()]
+
+
+def escalate_triage(conn, board: str, cfg: dict[str, Any], task_id: str, title: str, assignee: Optional[str],
+                    event_id: Optional[int]) -> Optional[str]:
+    from hermes_cli.kanban_db import add_comment
+
+    loop = event_id is not None and conn.execute("SELECT kind FROM task_events WHERE id=?",
+                                                 (event_id,)).fetchone()[0] == "block_loop_detected"
+    why = ("同一個原因反覆擋卡，Hermes 判定陷入循環，移到 triage" if loop
+           else "開卡時就放在 triage,等人把規格補完整")
+    body = "\n".join([
+        f"## 目的\n處理 triage 裡的卡 {task_id}({title})。auto_decompose 關著，沒有人處理就會一直停在這裡。",
+        "## 已知事實",
+        f"- assignee: {assignee or '(未指派)'}",
+        f"- {why}",
+        "## 做法\n先看 `hermes kanban show` 與 `hermes kanban log`。"
+        + ("先處理反覆擋卡的原因(補事實、改派、拆小);需要指示者決定的事寫明證據與選項後升級。" if loop else "")
+        + "用 `teamkit_open_card` 開出規格完整的卡並 link,再在原卡留言指向新卡後 archive 原卡。",
+        f"## 完成條件\n{task_id} 已不在 triage,工作由新卡或原卡接手，並寫明理由。",
+        "## 回報\n留言在原卡與頂層卡。",
+    ])
+    card = _owner_card(conn, board, cfg, title=f"Owner: {task_id} 在 triage — {title}", body=body,
+                       key=f"teamkit-triage:{task_id}:{event_id or 0}")
+    add_comment(conn, task_id, config.CREATED_BY, f"teamkit:卡片在 triage,已開 owner 卡 {card}。")
+    return card
+
+
 def tick(board: str, cfg: dict[str, Any], now: Optional[float] = None) -> dict[str, Any]:
     now = time.time() if now is None else now
     result: dict[str, Any] = {"board": board, "action": "none"}
@@ -189,6 +231,11 @@ def tick(board: str, cfg: dict[str, Any], now: Optional[float] = None) -> dict[s
             cards = [escalate_stall(conn, board, cfg, *row) for row in stalled]
             for task_id, _title, _assignee, _run, quiet in stalled:
                 review.log_event(board, type="stall", task=task_id, quiet=quiet)
+            result.update(action="owner_card", task_ids=[c for c in cards if c])
+            return result
+        triaged = _triaged(conn)
+        if triaged:
+            cards = [escalate_triage(conn, board, cfg, *row) for row in triaged]
             result.update(action="owner_card", task_ids=[c for c in cards if c])
             return result
         counts = _counts(conn)

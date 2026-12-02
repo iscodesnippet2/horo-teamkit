@@ -70,3 +70,17 @@ def test_workspace_falls_back_to_board_workdir_outside_a_worker(board, monkeypat
     assert config.workspace(board) == str(tmp_path)
     monkeypatch.setenv("HERMES_KANBAN_WORKSPACE", "/worker/ws")
     assert config.workspace(board) == "/worker/ws"
+
+
+def test_rules_skip_profiles_outside_the_team_unless_they_run_a_card(board, cfg, as_profile, monkeypatch):
+    monkeypatch.setenv("HERMES_KANBAN_BOARD", board)
+    monkeypatch.delenv("HERMES_KANBAN_TASK", raising=False)
+    create = {"title": "x", "assignee": "t-worker"}
+    as_profile("someone-else")
+    assert config.session_config() == (board, None)
+    assert hooks.pre_tool_call("kanban_create", create) is None
+    monkeypatch.setenv("HERMES_KANBAN_TASK", "t_1")
+    assert hooks.pre_tool_call("kanban_create", create)["action"] == "block"
+    monkeypatch.delenv("HERMES_KANBAN_TASK")
+    as_profile("t-worker")
+    assert hooks.pre_tool_call("kanban_create", create)["action"] == "block"

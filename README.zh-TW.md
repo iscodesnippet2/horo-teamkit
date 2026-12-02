@@ -24,6 +24,8 @@ hermes teamkit init --board lab --preset research --prefix lab- --workdir ~/work
 - 建立每個角色的 profile,並寫入 SOUL.md。已經有內容的 SOUL 會保留，加 `--force-soul` 才覆寫。
 - 把每個 profile 的 `terminal.cwd` 設成看板工作目錄(`--workdir`,沒給時用看板既有的 `default_workdir`;給了新的 `--workdir` 會一併更新看板)。
 - 每個 profile 只屬於一個團隊:teamkit 先從列出這個 profile 的 `teamkit.yaml` 判定看板，再看 Hermes 的目前看板或 `HERMES_KANBAN_BOARD`。gateway 啟動時帶著別的看板，也不會把閘門事件、檢查點與 ledger 記錯看板。
+- 規則只套用在列於看板 `roles` 的 profile,以及正在跑這個看板卡片的 worker;其他 session(例如你自己用 `default` 聊天)即使目前看板是 teamkit 看板也不受影響。
+- `kanban.auto_decompose: false` 是 gateway 層級的設定，會關掉這個 gateway 上所有看板的自動拆卡。
 - 調整每個 profile 的 config.yaml:`agent.max_turns=250`、`approvals.single_query_mode=deny`、開啟記憶，並啟用 teamkit。
 - 在預設 home 啟用 teamkit,並把 `kanban.auto_decompose` 設為 false。不想動預設 home 就加 `--no-default-home`。
 - 寫入看板的 `teamkit.yaml`。
@@ -34,7 +36,7 @@ hermes teamkit init --board lab --preset research --prefix lab- --workdir ~/work
 
 1. 每個 profile 自己設定 `model`、`fallback_providers` 和 `.env`。profile 不會讀預設 home 的 `.env`。
 2. 跑 `hermes teamkit doctor --board lab`,把 FAIL 都處理掉。
-3. 定時跑 `hermes teamkit tick --board lab`,例如每 5 分鐘一次的 crontab。閒置叫醒 owner、worker 崩潰後的升級都靠它。
+3. 定時跑 `hermes teamkit tick --board lab`。閒置叫醒 owner、worker 崩潰與停住的升級、規格殘留掃描都靠它。`init --enable-tick`(間隔用 `--tick-minutes`,預設 5 分鐘)會把它加進使用者的 crontab,放在 `# horo-teamkit tick: <看板>` 那行下面；寫入前把舊的 crontab 備份到看板目錄，輸出寫到 `<看板目錄>/teamkit-tick.log`,並把這筆排程寫進 owner 的 SOUL.md(`## 排程`段)讓 owner 知道去哪查。重跑會取代原本那筆，不會重複加；排程不見時 `doctor` 會警告。macOS 上規格檔或工作目錄在 Documents、Desktop 底下時,cron 需要「完整磁碟取用權限」。
 4. 重啟 gateway,讓 dispatcher 載入 teamkit。
 
 ## 預設角色
@@ -74,11 +76,13 @@ SOUL 不寫死「誰能開卡」,而是請 agent 看 `hermes teamkit status` 第
 | 卡片被擋住要升級給 owner | 觸發 `kanban_task_blocked` 時開 owner 卡;同一張卡已有未結的 owner 卡時，改成在那張卡留言 |
 | worker 崩潰要升級給 owner | `tick` 發現卡片在 crashed、gave_up 或 timed_out 後被 dispatcher 擋下時開 owner 卡 |
 | 看板閒置要叫醒 owner | `tick` 在沒有 ready、running、review 的卡，且閒置超過 `idle_seconds` 時開 owner 卡，每段閒置期只開一次 |
+| triage 的卡會交給 owner | 卡片在 triage(用 `--triage` 開的，或反覆擋卡被 Hermes 移過去的)時,`tick` 不等看板閒置就開 owner 卡；每次進入 triage 只開一次 |
 | 完成要過閘門 | 設了 `checks` 時，`kanban_request_review` 與 `kanban_complete` 先在卡片工作目錄跑這些指令，有一條沒過就擋下，附上輸出與失敗指紋 |
 | 同一個失敗不能一直重試 | `terminal` 指令失敗時記下失敗指紋(最後幾行錯誤，數字不計);同一張卡同一個指紋達 `checkpoint_repeats`(預設 3)次，在結果附上檢查點提示並開 owner 卡；達兩倍時暫停這張卡的 `terminal`,要先擋住卡片或等 owner 決定 |
 | 規格和測試不能脫節 | 設了 `spec_files` 時，送審與完成前檢查每條規則(`R-編號` 開頭的條目)都有綁定**現行版本**的測試標記 `spec: R-n@版本`;規則一改，舊標記就對不上，閘門擋下 |
 | 舊版規格不會被當成現行 | 讀卡片或檔案時，引用已作廢版本的內容會附上現行版本；每個 session 第一輪注入改過的規則與優先順序；`tick` 把卡片、記憶、SOUL、文件裡的殘留列給 owner |
 | 卡住的 worker 會被發現 | 執行中的卡超過 `stall_seconds`(預設 900 秒)沒有任何工具結果，`tick` 開 owner 卡 |
+| owner 卡優先處理 | 每張 owner 卡的 priority 設為未完成卡片中最高者 + 1,dispatcher 會先派它(不會中斷已在跑的 worker) |
 | 不能讓檢查變寬鬆 | 設了 `gate_base` 時，相對它新增 `# noqa`、`type: ignore`、`pytest.mark.skip` 等消音標記、改檢查設定檔，或測試函式變少，一律擋下；例外由 owner 把卡片 id 加進 `gate_waivers` |
 
 ## 規格版本

@@ -67,8 +67,7 @@ def on_command_result(tool_name: str = "", args: Optional[dict[str, Any]] = None
                       session_id: Optional[str] = None, **_: Any) -> Optional[str]:
     if tool_name != "terminal" or not isinstance(result, str):
         return None
-    board = config.current_board(args if isinstance(args, dict) else None)
-    cfg = config.load(board)
+    board, cfg = config.session_config(args if isinstance(args, dict) else None)
     if cfg is None or not limit(cfg):
         return None
     try:

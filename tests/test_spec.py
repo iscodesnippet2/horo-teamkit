@@ -85,7 +85,8 @@ def _changed(board, cfg, root):
     return old
 
 
-def test_card_and_file_results_show_only_current_version(board, cfg, tmp_path):
+def test_card_and_file_results_show_only_current_version(board, cfg, tmp_path, as_profile):
+    as_profile("t-worker")
     root = _project(tmp_path)
     cfg = _cfg(board, root)
     old = _changed(board, cfg, root)
@@ -99,7 +100,8 @@ def test_card_and_file_results_show_only_current_version(board, cfg, tmp_path):
     assert hooks.on_tool_result("read_file", {"board": board}, json.dumps({"content": "nothing"})) is None
 
 
-def test_first_turn_context_lists_changed_rules_and_precedence(board, cfg, tmp_path, monkeypatch):
+def test_first_turn_context_lists_changed_rules_and_precedence(board, cfg, tmp_path, as_profile, monkeypatch):
+    as_profile("t-worker")
     root = _project(tmp_path)
     cfg = _cfg(board, root)
     _changed(board, cfg, root)

@@ -52,7 +52,7 @@ def test_signature_ignores_numbers():
 def test_oneshot_sessions_count_separately(board, cfg, as_profile, monkeypatch):
     monkeypatch.setenv("HERMES_KANBAN_BOARD", board)
     monkeypatch.delenv("HERMES_KANBAN_TASK", raising=False)
-    as_profile("t-solo")
+    as_profile("t-worker")
     for n in range(2):
         assert checkpoint.on_command_result("terminal", {}, fail(n), session_id="a") is None
     assert checkpoint.on_command_result("terminal", {}, fail(9), session_id="b") is None

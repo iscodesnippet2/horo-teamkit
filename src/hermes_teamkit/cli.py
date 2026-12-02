@@ -25,6 +25,9 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
                       help="規格檔(相對 --workdir),可重複；以 `R-編號` 開頭的條目會被版本化，測試要用 `spec: R-n@版本` 綁定")
     init.add_argument("--superpowers", action=argparse.BooleanOptionalAction, default=None,
                       help="啟用改寫自 obra/superpowers 的 skill(預設沿用看板目前的設定，新看板關閉)")
+    init.add_argument("--enable-tick", action="store_true",
+                      help="把 hermes teamkit tick 排進系統 crontab(先備份),並寫進 owner 的 SOUL.md")
+    init.add_argument("--tick-minutes", type=int, default=5, help="--enable-tick 的間隔分鐘(預設 5)")
     init.add_argument("--yes", action="store_true", help="照計畫寫入")
 
     add = sub.add_parser("add-role", help="加一個角色 profile 並登記到看板(預設只列計畫)")
@@ -207,14 +210,20 @@ def _spec(args: argparse.Namespace) -> int:
 
 
 def _init(args: argparse.Namespace) -> int:
-    plan = setup.plan_init(args.board, args.preset, args.prefix, args.workdir, force_soul=args.force_soul,
-                           enable_default=not args.no_default_home, superpowers=args.superpowers,
-                           checks=args.checks, spec_files=args.spec)
+    try:
+        plan = setup.plan_init(args.board, args.preset, args.prefix, args.workdir, force_soul=args.force_soul,
+                               enable_default=not args.no_default_home, superpowers=args.superpowers,
+                               checks=args.checks, spec_files=args.spec,
+                               tick_minutes=args.tick_minutes if args.enable_tick else None)
+    except ValueError as exc:
+        print(f"teamkit: {exc}", file=sys.stderr)
+        return 2
     if not _run_plan(plan, args.yes):
         return 0
+    tick = (f"  3. tick 已排進系統 crontab(crontab -l 查看)\n" if args.enable_tick else
+            f"  3. 定時跑 hermes teamkit tick --board {args.board}(或重跑 init 加 --enable-tick)\n")
     print(f"\n完成。接著:\n  1. 每個 profile 設定 model、fallback_providers 與 .env\n"
-          f"  2. hermes teamkit doctor --board {args.board}\n"
-          f"  3. 定時跑 hermes teamkit tick --board {args.board}(例如 crontab: */5 * * * *)\n"
+          f"  2. hermes teamkit doctor --board {args.board}\n{tick}"
           f"  4. 重啟 gateway 讓 dispatcher 載入 teamkit")
     return 0
 

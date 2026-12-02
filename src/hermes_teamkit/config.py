@@ -19,6 +19,7 @@ DEFAULTS: dict[str, Any] = {
     "protected_branches": ["main", "master"],
     "idle_seconds": 1200,
     "stall_seconds": 900,
+    "tick_minutes": None,
     "max_runtime_seconds": 5400,
     "research": False,
     "superpowers": False,
@@ -124,6 +125,14 @@ def workspace(board: Optional[str] = None) -> str:
 
 def current_task() -> Optional[str]:
     return os.environ.get("HERMES_KANBAN_TASK") or None
+
+
+def session_config(args: Optional[dict[str, Any]] = None) -> tuple[Optional[str], Optional[dict[str, Any]]]:
+    board = current_board(args)
+    cfg = load(board)
+    if cfg is None or (current_profile() not in (cfg.get("roles") or []) and not current_task()):
+        return board, None
+    return board, cfg
 
 
 def checkpoint_key(session_id: Optional[str] = None) -> str:

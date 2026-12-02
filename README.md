@@ -30,13 +30,13 @@ hermes teamkit init ... --yes                                     # applies it
 - Do not install with `pip install -e` or from `~/Documents`, `~/Desktop`, `~/Downloads` on macOS: a launchd gateway cannot read those folders and the plugin silently fails to load (`No module named 'hermes_teamkit'` in the log).
 - **Restart the gateway after installing or upgrading.** Workers — and `hermes -z` sessions, which run inside the gateway — keep the plugin version the gateway loaded at startup.
 
-`init` only prints a plan unless you pass `--yes`. It creates the board, one profile per role with a SOUL.md (existing SOULs are kept unless `--force-soul`), sets each profile's `terminal.cwd` to the board's workdir (`--workdir`, or the existing board's `default_workdir`; a new `--workdir` updates the board), `agent.max_turns=250`, `approvals.single_query_mode=deny`, memory on, teamkit enabled, enables teamkit in the default home (skip with `--no-default-home`), and writes the board's `teamkit.yaml`. Every overwritten file is backed up as `*.bak-teamkit-<time>`. Re-running `init` only fills in what is missing. Each profile belongs to one team: teamkit finds a session's board from the `teamkit.yaml` that lists the profile, before Hermes' current board or `HERMES_KANBAN_BOARD`, so a gateway started with another board pinned does not misroute gate events, checkpoints or the ledger.
+`init` only prints a plan unless you pass `--yes`. It creates the board, one profile per role with a SOUL.md (existing SOULs are kept unless `--force-soul`), sets each profile's `terminal.cwd` to the board's workdir (`--workdir`, or the existing board's `default_workdir`; a new `--workdir` updates the board), `agent.max_turns=250`, `approvals.single_query_mode=deny`, memory on, teamkit enabled, enables teamkit in the default home (skip with `--no-default-home`), and writes the board's `teamkit.yaml`. Every overwritten file is backed up as `*.bak-teamkit-<time>`. Re-running `init` only fills in what is missing. Each profile belongs to one team: teamkit finds a session's board from the `teamkit.yaml` that lists the profile, before Hermes' current board or `HERMES_KANBAN_BOARD`, so a gateway started with another board pinned does not misroute gate events, checkpoints or the ledger. Rules only apply to profiles listed in the board's `roles` and to workers running one of its cards; any other session (your own `default` chat, say) is left alone even when its current board is a teamkit board. `kanban.auto_decompose: false` is a gateway-wide setting, so it turns off auto-decomposition for every board that gateway serves.
 
 Then:
 
 1. Give each profile its own `model`, `fallback_providers` and `.env` (profiles do not read the default home's `.env`).
 2. `hermes teamkit doctor --board dev` and fix every FAIL.
-3. Run `hermes teamkit tick --board dev` periodically (e.g. cron every 5 minutes); idle wake-ups and crash escalation depend on it.
+3. Run `hermes teamkit tick --board dev` periodically; idle wake-ups, crash and stall escalation and spec leftovers depend on it. `init --enable-tick` (interval `--tick-minutes`, default 5) adds it to your user crontab under a `# horo-teamkit tick: <board>` line, backs up the old crontab into the board directory, logs to `<board dir>/teamkit-tick.log`, and writes the entry into the owner's SOUL.md (`## 排程`) so the owner knows where to look. Re-running replaces the entry instead of adding another; `doctor` warns when it is missing. On macOS, cron needs Full Disk Access if the spec files or workdir live under Documents or Desktop.
 4. Restart the gateway.
 
 ## Presets
@@ -62,12 +62,14 @@ Only in processes where teamkit is enabled.
 | Blocked cards escalate to the owner | `kanban_task_blocked` opens (or comments on) an owner card |
 | Crashed workers escalate | `tick` opens an owner card for cards stopped after crashed / gave_up / timed_out |
 | Idle boards wake the owner | `tick` opens one owner card per idle period longer than `idle_seconds` |
+| Triage cards reach the owner | `tick` opens an owner card for each card in triage (created with `--triage`, or moved there by Hermes after a block loop) without waiting for the board to go idle; once per entry into triage |
 | Completion passes the gate | with `checks` set, review and complete run them first |
 | Checks cannot be loosened | with `gate_base` set, silencing markers, check-config edits and test removal are blocked; owner waives via `gate_waivers` |
 | Spec and tests cannot drift | with `spec_files` set, review and complete need every rule bound by a test marker of its current version |
 | Old spec versions are not shown as current | card/file tool results citing a retired version are annotated with the current text; each session starts with the changed rules; `tick` lists leftovers for the owner |
 | A stuck worker is noticed | `tick` opens an owner card when a running card has had no tool result for `stall_seconds` (default 900) |
 | The same failure is not retried forever | `checkpoint_repeats` (default 3): notice + owner card; at twice that, `terminal` pauses |
+| Owner cards jump the queue | every owner card gets priority = highest open card's priority + 1, so the dispatcher hands it out first (it does not interrupt a worker already running) |
 
 ## Gate and audit
 

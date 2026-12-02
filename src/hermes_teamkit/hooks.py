@@ -77,8 +77,7 @@ def pre_tool_call(tool_name: str = "", args: Optional[dict[str, Any]] = None, se
                   **_: Any) -> Optional[dict[str, Any]]:
     args = args if isinstance(args, dict) else {}
     try:
-        board = config.current_board(args)
-        cfg = config.load(board)
+        board, cfg = config.session_config(args)
         if cfg is None:
             return None
         profile = config.current_profile()
@@ -129,8 +128,7 @@ FILE_TOOLS = ("read_file", "terminal", "search_files", "execute_code")
 def _spec_result(tool_name: str, args: dict[str, Any], result: str) -> Optional[str]:
     from . import spec
 
-    board = config.current_board(args)
-    cfg = config.load(board)
+    board, cfg = config.session_config(args)
     if not spec.enabled(cfg):
         return None
     state = spec.load_state(board)
@@ -182,8 +180,7 @@ def pre_llm_call(is_first_turn: bool = False, **_: Any) -> Optional[dict[str, st
     try:
         from . import spec
 
-        board = config.current_board()
-        cfg = config.load(board)
+        board, cfg = config.session_config()
         if not spec.enabled(cfg):
             return None
         spec.sync(board, cfg)

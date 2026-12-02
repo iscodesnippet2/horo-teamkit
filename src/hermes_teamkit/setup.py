@@ -84,6 +84,76 @@ def with_superpowers(soul: str, kind: str, on: bool) -> str:
     return body.rstrip() + "\n\n" + block if on else body
 
 
+TICK_HEAD = "## 排程\n"
+
+
+def tick_marker(board: str) -> str:
+    return f"# horo-teamkit tick: {board}"
+
+
+def hermes_bin() -> str:
+    import sys
+
+    found = shutil.which("hermes")
+    if found:
+        return found
+    if Path(sys.argv[0]).name == "hermes":
+        return str(Path(sys.argv[0]).resolve())
+    raise ValueError("找不到 hermes 執行檔；把它加進 PATH 再跑")
+
+
+def tick_line(board: str, minutes: int, owner: str) -> str:
+    import shlex
+
+    from hermes_cli.profiles import get_profile_dir
+
+    log = config.board_path(board) / "teamkit-tick.log"
+    return (f"*/{minutes} * * * * HERMES_HOME={shlex.quote(str(get_profile_dir('default')))} "
+            f"{shlex.quote(hermes_bin())} --profile {shlex.quote(owner)} teamkit tick --board {shlex.quote(board)} "
+            f">> {shlex.quote(str(log))} 2>&1")
+
+
+def read_crontab() -> str:
+    import subprocess
+
+    out = subprocess.run(["crontab", "-l"], capture_output=True, text=True)
+    return out.stdout if out.returncode == 0 else ""
+
+
+def write_crontab(text: str) -> None:
+    import subprocess
+
+    subprocess.run(["crontab", "-"], input=text, text=True, check=True)
+
+
+def with_tick(crontab: str, board: str, line: str) -> str:
+    marker, kept, skip = tick_marker(board), [], False
+    for row in crontab.splitlines():
+        if skip:
+            skip = False
+            continue
+        if row.strip() == marker:
+            skip = True
+            continue
+        kept.append(row)
+    return "\n".join(kept + [marker, line]) + "\n"
+
+
+def tick_block(board: str, minutes: int, line: str) -> str:
+    log = config.board_path(board) / "teamkit-tick.log"
+    return (f"{TICK_HEAD}\n系統 crontab 每 {minutes} 分鐘跑一次 teamkit tick(`crontab -l` 裡 `{tick_marker(board)}` 的下一行):\n\n"
+            f"```\n{line}\n```\n\n輸出寫到 `{log}`。閒置、停住、崩潰與規格殘留的 owner 卡都靠它開；"
+            "沒收到預期的 owner 卡時先看這個 log。排程的增刪改是設定變更，由指示者決定。\n")
+
+
+def with_tick_block(soul: str, block: str) -> str:
+    head, sep, tail = soul.partition(TICK_HEAD)
+    if sep:
+        nxt = tail.find("\n## ")
+        soul = head.rstrip() + ("\n\n" + tail[nxt + 1:] if nxt >= 0 else "")
+    return soul.rstrip() + "\n\n" + block
+
+
 def render_soul(preset: str, role: Optional[str], name: str, board: str, owner: str, creators: list[str],
                 superpowers: bool = False) -> str:
     spec = PRESETS[preset]
@@ -194,7 +264,8 @@ def gate_base(workdir: str) -> Optional[str]:
 
 def plan_init(board: str, preset: str, prefix: str, workdir: Optional[str], *, force_soul: bool = False,
               enable_default: bool = True, superpowers: Optional[bool] = None,
-              checks: Optional[list[str]] = None, spec_files: Optional[list[str]] = None) -> Plan:
+              checks: Optional[list[str]] = None, spec_files: Optional[list[str]] = None,
+              tick_minutes: Optional[int] = None) -> Plan:
     from hermes_cli.kanban_db import board_exists
     from hermes_cli.profiles import get_profile_dir, profile_exists
 
@@ -224,6 +295,23 @@ def plan_init(board: str, preset: str, prefix: str, workdir: Optional[str], *, f
             plan.add(f"看板 {board} 的 default_workdir: {current_workdir or '(未設)'} → {workdir}", set_workdir)
         workdir = workdir or current_workdir
 
+    block = None
+    if tick_minutes is not None:
+        if not 1 <= tick_minutes <= 59:
+            raise ValueError("--tick-minutes 要在 1 到 59 之間")
+        line = tick_line(board, tick_minutes, owner)
+        block = tick_block(board, tick_minutes, line)
+        crontab = read_crontab()
+        if with_tick(crontab, board, line) != crontab:
+            def install_tick() -> None:
+                current = read_crontab()
+                if current:
+                    saved = config.board_path(board) / f"crontab.bak-{stamp}"
+                    saved.parent.mkdir(parents=True, exist_ok=True)
+                    saved.write_text(current, encoding="utf-8")
+                write_crontab(with_tick(current, board, line))
+            plan.add(f"在系統 crontab 加入每 {tick_minutes} 分鐘的 teamkit tick(先備份現有 crontab)", install_tick)
+
     for role, name in names.items():
         if not profile_exists(name):
             def make_profile(name: str = name) -> None:
@@ -235,14 +323,25 @@ def plan_init(board: str, preset: str, prefix: str, workdir: Optional[str], *, f
         soul_path = pdir / "SOUL.md"
         soul = render_soul(preset, role, name, board, owner, [owner], superpowers)
         current = soul_path.read_text(encoding="utf-8") if soul_path.is_file() else ""
+        kept = current
+        if block and name == owner:
+            soul = with_tick_block(soul, block)
+            if current.strip():
+                kept = with_tick_block(current, block)
         if current.strip() != soul.strip() and (not current.strip() or force_soul):
             def write_soul(path: Path = soul_path, text: str = soul) -> None:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 backup(path, stamp)
                 path.write_text(text, encoding="utf-8")
             plan.add(f"寫入 {name}/SOUL.md" + ("(覆寫，先備份)" if current.strip() else ""), write_soul)
-        elif current.strip() and current.strip() != soul.strip():
-            plan.notes.append(f"保留 {name}/SOUL.md:和目前的範本不同，要覆寫加 --force-soul")
+        else:
+            if kept.strip() != current.strip():
+                def write_block(path: Path = soul_path, text: str = kept) -> None:
+                    backup(path, stamp)
+                    path.write_text(text, encoding="utf-8")
+                plan.add(f"更新 {name}/SOUL.md 的「## 排程」段(先備份)", write_block)
+            if kept.strip() != soul.strip():
+                plan.notes.append(f"保留 {name}/SOUL.md:和目前的範本不同，要覆寫加 --force-soul")
         changes = config_changes(read_yaml(pdir / "config.yaml"), profile_settings=True, default_home=False,
                                  workdir=workdir)
         if changes or not profile_exists(name):
@@ -271,6 +370,8 @@ def plan_init(board: str, preset: str, prefix: str, workdir: Optional[str], *, f
         desired["spec_files"] = list(spec_files)
         if workdir:
             desired["spec_root"] = workdir
+    if tick_minutes is not None:
+        desired["tick_minutes"] = tick_minutes
     if current_cfg is not None and bool(current_cfg.get("superpowers")) != superpowers:
         plan.notes.append(f"已有內容的 SOUL.md 不會改；用 hermes teamkit superpowers {'on' if superpowers else 'off'} "
                           f"--board {board} 加上或拿掉「## 方法」段")
@@ -440,6 +541,9 @@ def doctor(board: str, now: Optional[float] = None) -> list[Finding]:
         out.append(Finding("FAIL", "預設 home 沒有啟用 teamkit:dispatcher 端的 block 不會升級給 owner"))
     if _get(dcfg, ("kanban", "auto_decompose")) is not False:
         out.append(Finding("WARN", "kanban.auto_decompose 沒關：重複 block 的卡可能被自動拆給任何 profile"))
+    if cfg.get("tick_minutes") and tick_marker(board) not in read_crontab().splitlines():
+        out.append(Finding("WARN", f"teamkit.yaml 設了 tick_minutes,但系統 crontab 沒有 `{tick_marker(board)}`;"
+                                   f"重跑 init --enable-tick 補上"))
     last = board_ops.last_tick(board)
     if last is None:
         out.append(Finding("WARN", f"還沒跑過 hermes teamkit tick --board {board}:閒置不會叫醒 owner"))
