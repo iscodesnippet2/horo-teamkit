@@ -59,7 +59,7 @@ Only in processes where teamkit is enabled.
 | Only the owner and `card_creators` open cards | others' `kanban_create` is blocked; they propose cards in `metadata.proposed_cards` |
 | Cards use the template | with `require_template: true`, `kanban_create` is blocked in favour of `teamkit_open_card` |
 | No direct commits to protected branches | `git commit` in a `terminal` command on a branch in `protected_branches` is blocked |
-| Blocked cards escalate to the owner | `kanban_task_blocked` opens (or comments on) an owner card |
+| Blocked cards escalate to the owner | `kanban_task_blocked` opens (or comments on) an owner card; if the card is still blocked after that owner card is done, `tick` opens one more |
 | Crashed workers escalate | `tick` opens an owner card for cards stopped after crashed / gave_up / timed_out |
 | Idle boards wake the owner | `tick` opens one owner card per idle period longer than `idle_seconds` |
 | Triage cards reach the owner | `tick` opens an owner card for each card in triage (created with `--triage`, or moved there by Hermes after a block loop) without waiting for the board to go idle; once per entry into triage |
@@ -120,7 +120,7 @@ def test_hourly_rate():
 
 ## Tools, UI, review
 
-- `teamkit_open_card` (five-section cards), `teamkit_ledger_add` / `teamkit_ledger_query` (research ledger with sha256-pinned evidence; the replicator may not be the author), `teamkit_status`.
+- `teamkit_open_card` (five-section cards), `teamkit_ledger_add` / `teamkit_ledger_query` (research ledger with sha256-pinned evidence; the replicator may not be the author), `teamkit_status`, `teamkit_unblock` (owner only: Hermes hides `kanban_unblock` from card workers, so the owner releases a blocked card with this and the reason is commented on the card).
 - `hermes teamkit ui --board dev` serves a local dashboard (team overview, SOUL editor, 360° review). `hermes teamkit review start|show|apply` runs a review cycle where every comment must cite a card, objective numbers flag inconsistencies, and SOUL edits are proposed line by line, never applied automatically.
 
 ## Skills

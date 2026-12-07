@@ -220,6 +220,32 @@ def review_propose(args: dict[str, Any], **_: Any) -> str:
                note="已寫入建議；要由指示者在 teamkit ui 或 CLI 套用。同一位成員再送一次會整份取代上一次")
 
 
+def unblock_card(args: dict[str, Any], **_: Any) -> str:
+    name, cfg = _board_cfg(args)
+    if cfg is None:
+        return _err(f"看板 {name!r} 沒有 teamkit 設定")
+    profile = config.current_profile()
+    if profile != cfg.get("owner"):
+        return _err("只有 owner 能解除擋卡")
+    task_id = str(args.get("task_id") or "").strip()
+    reason = str(args.get("reason") or "").strip()
+    if not task_id or not reason:
+        return _err("需要 task_id 與 reason")
+    from hermes_cli.kanban_db import add_comment, get_task, unblock_task
+
+    with closing(board_ops.connect(name)) as conn:
+        task = get_task(conn, task_id)
+        if task is None or task.status != "blocked":
+            return _err(f"{task_id} 不存在或沒有被擋住")
+        if not unblock_task(conn, task_id):
+            return _err(f"{task_id} 解除失敗")
+        add_comment(conn, task_id, profile, f"owner 解除擋卡:{reason}")
+        status = get_task(conn, task_id).status
+    review.log_event(name, type="unblock", task=task_id, by=profile, reason=reason)
+    return _ok(task_id=task_id, status=status,
+               note="parent 還沒完成時會停在 todo,完成後自動變 ready" if status == "todo" else "")
+
+
 def _p(type_: str, description: str) -> dict[str, Any]:
     return {"type": type_, "description": description}
 
@@ -274,6 +300,14 @@ SCHEMAS: dict[str, dict[str, Any]] = {
         "description": "看板一覽：各狀態數量、執行中、被擋住、久停在 review、非授權者開的卡、tick 時間。",
         "parameters": {"type": "object", "properties": {"board": BOARD}, "required": []},
     },
+    "teamkit_unblock": {
+        "name": "teamkit_unblock",
+        "description": "owner 用：被擋住的卡已處理好(補了 parent、改派、拿到決定)時解除擋卡，理由會留言在原卡。Hermes 不讓卡片 worker 用 kanban_unblock,所以 owner 用這個。parent 還沒完成時卡會停在 todo,完成後自動 ready。",
+        "parameters": {"type": "object", "properties": {
+            "board": BOARD, "task_id": _p("string", "被擋住的卡"),
+            "reason": _p("string", "處理了什麼、為什麼現在可以繼續"),
+        }, "required": ["task_id", "reason"]},
+    },
     "teamkit_review_submit": {
         "name": "teamkit_review_submit",
         "description": "交出 360 回顧卡上分配給你的評價。每條都要引用卡號；問題要附建議的改法。",
@@ -318,6 +352,7 @@ HANDLERS = {
     "teamkit_ledger_add": ledger_add,
     "teamkit_ledger_query": ledger_query,
     "teamkit_status": team_status,
+    "teamkit_unblock": unblock_card,
     "teamkit_review_submit": review_submit,
     "teamkit_review_bundle": review_bundle,
     "teamkit_review_propose": review_propose,

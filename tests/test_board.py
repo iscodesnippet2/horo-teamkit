@@ -149,3 +149,31 @@ def test_tick_escalates_triage_card_without_waiting_for_idle(board, cfg):
     with closing(board_ops.connect(board)) as conn:
         assert "反覆擋卡" in get_task(conn, again["task_ids"][0]).body
     assert len(_owner_cards(board)) == 2
+
+
+def test_tick_reescalates_card_still_blocked_after_owner_card_done(board, cfg, as_profile):
+    from hermes_teamkit import tools
+
+    tid = _task(board)
+    with closing(board_ops.connect(board)) as conn:
+        block_task(conn, tid, reason="C1 FAIL", kind="needs_input")
+    first = board_ops.escalate_block(board, tid, 1, "C1 FAIL", cfg)
+    rework = _task(board, title="rework")
+    with closing(board_ops.connect(board)) as conn:
+        from hermes_cli.kanban_db import link_tasks, recompute_ready
+
+        link_tasks(conn, parent_id=rework, child_id=tid)
+        complete_task(conn, rework, result="fixed")
+        complete_task(conn, first, result="rework linked")
+        recompute_ready(conn)
+        assert get_task(conn, tid).status == "blocked"
+    woke = board_ops.tick(board, cfg)
+    assert woke["action"] == "owner_card" and len(woke["task_ids"]) == 1
+    assert board_ops.tick(board, cfg)["action"] == "none"
+    as_profile("t-worker")
+    assert '"ok": false' in tools.unblock_card({"board": board, "task_id": tid, "reason": "x"})
+    as_profile("t-owner")
+    out = tools.unblock_card({"board": board, "task_id": tid, "reason": "rework 已完成"})
+    assert '"status": "ready"' in out
+    with closing(board_ops.connect(board)) as conn:
+        assert any("rework 已完成" in c.body for c in list_comments(conn, tid))

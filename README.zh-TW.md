@@ -73,7 +73,7 @@ SOUL 不寫死「誰能開卡」,而是請 agent 看 `hermes teamkit status` 第
 | 只有 owner 和 `card_creators` 能開卡 | 其他人呼叫 `kanban_create` 會被擋下，改寫進 `metadata.proposed_cards` |
 | 開卡要用範本 | `require_template: true` 時，`kanban_create` 一律擋下，改用 `teamkit_open_card` |
 | 不能直接 commit 到受保護分支 | 偵測 `terminal` 指令中的 `git commit`,分支在 `protected_branches` 裡就擋下 |
-| 卡片被擋住要升級給 owner | 觸發 `kanban_task_blocked` 時開 owner 卡;同一張卡已有未結的 owner 卡時，改成在那張卡留言 |
+| 卡片被擋住要升級給 owner | 觸發 `kanban_task_blocked` 時開 owner 卡;同一張卡已有未結的 owner 卡時，改成在那張卡留言；owner 卡完成後卡仍被擋住，`tick` 再開一張 |
 | worker 崩潰要升級給 owner | `tick` 發現卡片在 crashed、gave_up 或 timed_out 後被 dispatcher 擋下時開 owner 卡 |
 | 看板閒置要叫醒 owner | `tick` 在沒有 ready、running、review 的卡，且閒置超過 `idle_seconds` 時開 owner 卡，每段閒置期只開一次 |
 | triage 的卡會交給 owner | 卡片在 triage(用 `--triage` 開的，或反覆擋卡被 Hermes 移過去的)時,`tick` 不等看板閒置就開 owner 卡；每次進入 triage 只開一次 |
@@ -130,6 +130,7 @@ hermes teamkit audit --board dev
 - `teamkit_open_card`:用五段格式開卡。`kind=path` 時，必須先寫好判定條件才能開。
 - `teamkit_ledger_add`、`teamkit_ledger_query`:研究帳本。每個主張都要附證據檔並記下 sha256;重現者不能是原作者。查詢時會重新核對 hash。
 - `teamkit_status`:看板一覽，與 `hermes teamkit status` 相同。
+- `teamkit_unblock`:只有 owner 能用。Hermes 不給卡片 worker 用 `kanban_unblock`,owner 處理完被擋的卡後用它解除，理由會留言在原卡。
 
 ## 網頁與 360 回顧
 

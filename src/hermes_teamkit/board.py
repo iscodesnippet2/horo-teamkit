@@ -66,8 +66,9 @@ def escalate_block(board: str, task_id: str, run_id: Optional[int], reason: Opti
             f"- run: {run_id}",
             f"- 原因: {reason or '(未提供)'}",
             "## 做法\n依 block kind 處理:transient 重派一次；dependency 補 parent;"
-            "capability 換人或拆掉做不到的部分;needs_input 有授權就決定並寫明，沒有就升級給指示者。",
-            f"## 完成條件\n{task_id} 已重新可推進，或已升級並說明需要的決定。",
+            "capability 換人或拆掉做不到的部分;needs_input 有授權就決定並寫明，沒有就升級給指示者。"
+            f"處理好之後用 `teamkit_unblock` 解除 {task_id}(擋卡不會自己解除，補了 parent 也一樣)。",
+            f"## 完成條件\n{task_id} 已用 teamkit_unblock 解除，或已升級並說明需要的決定。",
             "## 回報\n留言在原卡與頂層卡。",
         ])
         return _owner_card(conn, board, cfg, title=f"Owner: {task_id} blocked ({kind}) — {task.title}",
@@ -95,6 +96,43 @@ def _failed(conn, owner: str) -> list[tuple]:
         "(idempotency_key LIKE ? AND status NOT IN ('done','archived'))) LIMIT 1",
         (config.CREATED_BY, f"teamkit-block:{r[0]}:{r[1]}", f"teamkit-block:{r[0]}:%"),
     ).fetchone()]
+
+
+def _still_blocked(conn, owner: str) -> list[tuple]:
+    rows = conn.execute(
+        "SELECT id, title FROM tasks WHERE status='blocked' AND (created_by IS NULL OR created_by != ?) "
+        "AND assignee != ?", (config.CREATED_BY, owner),
+    ).fetchall()
+    out = []
+    for task_id, title in rows:
+        handled = conn.execute(
+            "SELECT id, status FROM tasks WHERE created_by=? AND idempotency_key LIKE ? "
+            "ORDER BY created_at DESC, id DESC", (config.CREATED_BY, f"teamkit-block:{task_id}:%"),
+        ).fetchall()
+        if not handled or any(status not in CLOSED for _, status in handled):
+            continue
+        key = f"teamkit-reblock:{task_id}:{handled[0][0]}"
+        if not conn.execute("SELECT 1 FROM tasks WHERE idempotency_key=? LIMIT 1", (key,)).fetchone():
+            out.append((task_id, title, handled[0][0], key))
+    return out
+
+
+def escalate_still_blocked(conn, board: str, cfg: dict[str, Any], task_id: str, title: str,
+                           handled_by: str, key: str) -> Optional[str]:
+    from hermes_cli.kanban_db import add_comment
+
+    body = "\n".join([
+        f"## 目的\n{task_id}({title})在 owner 卡 {handled_by} 完成後仍然被擋住。",
+        "## 已知事實",
+        f"- {handled_by} 已完成，但 {task_id} 還是 blocked;擋卡不會因為補了 parent 或留言而自己解除。",
+        f"## 做法\n看 `hermes kanban show` 與 {handled_by} 的完成摘要。已處理好就用 `teamkit_unblock` 解除並寫理由；"
+        "還在等指示者的決定，就在原卡寫明在等什麼。",
+        f"## 完成條件\n{task_id} 已解除，或原卡寫明在等誰的什麼決定。",
+        "## 回報\n留言在原卡與頂層卡。",
+    ])
+    card = _owner_card(conn, board, cfg, title=f"Owner: {task_id} 處理後仍被擋住 — {title}", body=body, key=key)
+    add_comment(conn, task_id, config.CREATED_BY, f"teamkit:{handled_by} 完成後仍被擋住，已開 owner 卡 {card}。")
+    return card
 
 
 def last_progress(conn, task_id: str, run_id: int, started_at: float) -> float:
@@ -224,6 +262,11 @@ def tick(board: str, cfg: dict[str, Any], now: Optional[float] = None) -> dict[s
         result.update(action="owner_card", task_ids=[c for c in cards if c])
         return result
     with closing(connect(board)) as conn:
+        still = _still_blocked(conn, cfg["owner"])
+        if still:
+            cards = [escalate_still_blocked(conn, board, cfg, *row) for row in still]
+            result.update(action="owner_card", task_ids=[c for c in cards if c])
+            return result
         stalled = _stalled(conn, cfg, now)
         if stalled:
             from . import review
