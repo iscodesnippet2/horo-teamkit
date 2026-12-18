@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import shutil
 import time
 from dataclasses import dataclass, field
@@ -99,6 +100,10 @@ def hermes_bin() -> str:
         return found
     if Path(sys.argv[0]).name == "hermes":
         return str(Path(sys.argv[0]).resolve())
+    home = Path(os.environ.get("HERMES_HOME") or Path.home() / ".hermes")
+    for candidate in (Path.home() / ".local/bin/hermes", home / "hermes-agent/.hermes/bin/hermes"):
+        if os.access(candidate, os.X_OK):
+            return str(candidate)
     raise ValueError("找不到 hermes 執行檔；把它加進 PATH 再跑")
 
 
@@ -372,6 +377,8 @@ def plan_init(board: str, preset: str, prefix: str, workdir: Optional[str], *, f
             desired["spec_root"] = workdir
     if tick_minutes is not None:
         desired["tick_minutes"] = tick_minutes
+    if current_cfg is None:
+        desired["conversation"] = True
     if current_cfg is not None and bool(current_cfg.get("superpowers")) != superpowers:
         plan.notes.append(f"已有內容的 SOUL.md 不會改；用 hermes teamkit superpowers {'on' if superpowers else 'off'} "
                           f"--board {board} 加上或拿掉「## 方法」段")

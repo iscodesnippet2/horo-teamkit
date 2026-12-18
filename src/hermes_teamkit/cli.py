@@ -62,6 +62,11 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
     tick = sub.add_parser("tick", help="看板閒置時開 owner 卡；交給 cron 或 launchd 定時跑")
     tick.add_argument("--board", required=True)
 
+    ch = sub.add_parser("chat", help="幫 owner 建一個對話(webui 側欄看得到):看板事件送進去，你在那裡直接跟 owner 講話")
+    ch.add_argument("--board", required=True)
+    ch.add_argument("--new", action="store_true", help="另外建一個新對話")
+    ch.add_argument("--off", action="store_true", help="不再送事件到對話")
+
     ui = sub.add_parser("ui", help="本機網頁：團隊總覽、SOUL 編輯、360 回顧")
     ui.add_argument("--board", required=True)
     ui.add_argument("--host", default="127.0.0.1")
@@ -136,6 +141,8 @@ def handle(args: argparse.Namespace) -> int:
             return 1
         print(json.dumps(board_ops.tick(args.board, cfg), ensure_ascii=False))
         return 0
+    if command == "chat":
+        return _chat(args)
     if command == "ui":
         from . import web
 
@@ -148,6 +155,35 @@ def handle(args: argparse.Namespace) -> int:
             print(f"teamkit: {exc}", file=sys.stderr)
             return 2
     return 2
+
+
+def _chat(args: argparse.Namespace) -> int:
+    import hermes_yaml as yaml
+
+    from . import chat
+
+    cfg = config.load(args.board)
+    if cfg is None:
+        print(f"teamkit: {args.board} 沒有 teamkit.yaml", file=sys.stderr)
+        return 1
+    raw = yaml.safe_load(config.config_path(args.board).read_text(encoding="utf-8")) or {}
+    raw["conversation"] = not args.off
+    config.save(args.board, raw)
+    if args.off:
+        print(f"{args.board} 不再送事件到對話")
+        return 0
+    state = chat.load_state(args.board)
+    try:
+        if args.new or state.get("owner") != cfg["owner"]:
+            state = {**state, **chat.open_conversation(args.board, cfg)}
+        chat.push(args.board, cfg)
+    except ValueError as exc:
+        print(f"teamkit: {exc}", file=sys.stderr)
+        return 2
+    print(f"webui 切到 profile {cfg['owner']},釘選的「{args.board} 看板」就是這個對話(session {state['session']}),"
+          "直接回話就會接手。")
+    print("之後每次 tick 會把 owner 卡、目標卡、驗收卡的完成與需要你決定的事送進這個對話。")
+    return 0
 
 
 def _review(args: argparse.Namespace) -> int:

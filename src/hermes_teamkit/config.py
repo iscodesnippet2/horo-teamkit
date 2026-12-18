@@ -32,6 +32,7 @@ DEFAULTS: dict[str, Any] = {
     "spec_root": None,
     "spec_tests": ["*test_*.py", "*_test.py"],
     "spec_context_bytes": 4000,
+    "conversation": False,
 }
 
 

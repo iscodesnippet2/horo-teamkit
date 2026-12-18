@@ -243,7 +243,15 @@ def tick(board: str, cfg: dict[str, Any], now: Optional[float] = None) -> dict[s
     if not cfg.get("owner"):
         result["reason"] = "no owner configured"
         return result
-    from . import spec
+    from . import chat, spec
+
+    if cfg.get("conversation"):
+        try:
+            if chat.load_state(board).get("owner") != cfg["owner"]:
+                result["conversation"] = chat.open_conversation(board, cfg)
+            result["pushed"] = chat.push(board, cfg)
+        except Exception as exc:
+            result["conversation_error"] = str(exc)
 
     if spec.enabled(cfg):
         spec.sync(board, cfg, now=now)

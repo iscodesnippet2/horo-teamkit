@@ -125,6 +125,19 @@ hermes teamkit audit --board dev
 
 這些清單是用來看卡的，不要當目標：逼 agent 降低「無據擋卡」,它就會在該擋的時候不擋。
 
+## 在一個對話裡跟 owner 溝通
+
+```bash
+hermes teamkit chat --board my-board
+```
+
+用 `hermes` CLI 跟 owner 開一個對話，標題「<看板> 看板」並釘選，hermes-webui 切到 owner 的 profile 就在側欄看得到，打開直接回話就會接手。新看板 `init` 會打開這項。之後每次 tick:
+
+- 對話還不存在就建立；
+- 把上次之後發生的事用 `hermes chat --resume` 送進對話：owner 卡與「驗收:」卡完成(「目標:」卡完成只代表鏈排好，不送)，以及 owner 用 `needs_input` 擋住自己的卡(也就是要問你的事)。owner 會在對話裡回報。
+
+你在同一個對話回答。owner 在這裡不是在跑卡，可以把你的決定留言在卡上並解除。每送一批事件會用掉 owner 一輪。`--new` 另開對話；`--off` 停止送事件。
+
 ## 工具
 
 - `teamkit_open_card`:用五段格式開卡。`kind=path` 時，必須先寫好判定條件才能開。

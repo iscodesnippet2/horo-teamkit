@@ -118,6 +118,19 @@ def test_hourly_rate():
 - Precedence, stated to every session: the current spec version and the tests bound to it win over memories, old cards and handoff notes.
 - Limits: only explicit `R-n@hash` references and verbatim old rule text are found automatically; paraphrases are not. Hermes memory injected at session start cannot be rewritten in place — the first-turn context overrides it and `tick` asks the owner to delete it.
 
+## Talk to the owner in one conversation
+
+```bash
+hermes teamkit chat --board my-board
+```
+
+Creates one conversation with the owner through the `hermes` CLI, titled `<board> 看板` and pinned, so it shows in hermes-webui's sidebar under the owner's profile (open it and reply to take it over). `init` turns this on for new boards; on later ticks teamkit:
+
+- opens the conversation if it does not exist yet;
+- sends what happened since the last tick into it with `hermes chat --resume`: completed owner and `驗收:` cards (a `目標:` card completing only means its chain is laid out, so it is not sent), and the owner's own cards blocked `needs_input` (its questions to you). The owner replies there.
+
+You answer in the same conversation. There the owner is not running a card, so it can comment your decision on the card and unblock it. Every batch of events costs one owner turn. `--new` starts another conversation; `--off` stops sending.
+
 ## Tools, UI, review
 
 - `teamkit_open_card` (five-section cards), `teamkit_ledger_add` / `teamkit_ledger_query` (research ledger with sha256-pinned evidence; the replicator may not be the author), `teamkit_status`, `teamkit_unblock` (owner only: Hermes hides `kanban_unblock` from card workers, so the owner releases a blocked card with this and the reason is commented on the card).

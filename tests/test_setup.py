@@ -229,3 +229,18 @@ def test_enable_tick_installs_one_cron_entry_and_documents_it_in_owner_soul(monk
     assert any(f.level == "WARN" and "crontab" in f.message for f in setup.doctor(slug))
     with pytest.raises(ValueError):
         setup.plan_init(slug, "trio", prefix, None, tick_minutes=0)
+
+
+def test_hermes_bin_found_without_path(monkeypatch, tmp_path):
+    from hermes_teamkit import setup
+
+    home = tmp_path / "home"
+    launcher = home / ".hermes/hermes-agent/.hermes/bin/hermes"
+    launcher.parent.mkdir(parents=True)
+    launcher.write_text("#!/bin/sh\n")
+    launcher.chmod(0o755)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("HERMES_HOME", raising=False)
+    monkeypatch.setattr("sys.argv", ["-c"])
+    assert setup.hermes_bin() == str(launcher)
