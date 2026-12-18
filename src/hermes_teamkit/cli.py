@@ -182,7 +182,7 @@ def _chat(args: argparse.Namespace) -> int:
         return 2
     print(f"webui 切到 profile {cfg['owner']},釘選的「{args.board} 看板」就是這個對話(session {state['session']}),"
           "直接回話就會接手。")
-    print("之後每次 tick 會把 owner 卡、目標卡、驗收卡的完成與需要你決定的事送進這個對話。")
+    print("之後每次 tick 會把 owner 卡、驗收卡的完成與需要你決定的事送進這個對話。")
     return 0
 
 
