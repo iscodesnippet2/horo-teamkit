@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import time
 from contextlib import closing
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -106,21 +107,62 @@ def pending_events(conn, owner: str, cursor: int) -> tuple[list[str], int]:
     return lines, last
 
 
-def push(board: str, cfg: dict[str, Any], runner: Runner = run) -> int:
+PROGRESS_HEAD = "[看板進度，teamkit 自動送出]\n只回報，不要動任何卡。\n"
+TABLE_NOTE = ("\n回報最後附一個進度表格：卡號、目的（一句話，標題看不出來就查卡）、負責、狀態，"
+              "表格後一句話說整體進度與下一步。teamkit 讀到的看板：\n")
+STATUS = {"triage": "待分派", "todo": "等前置", "scheduled": "排程中", "ready": "可開工", "running": "進行中",
+          "review": "審查中", "blocked": "卡住", "done": "完成"}
+CHANGES = ("created", "claimed", "completed", "blocked", "unblocked", "promoted", "gave_up", "timed_out", "crashed")
+TABLE_ROWS = 40
+
+
+def progress_table(conn, done_since: float) -> str:
+    rows = conn.execute(
+        "SELECT id, title, assignee, status FROM tasks WHERE status NOT IN ('done', 'archived') ORDER BY created_at",
+    ).fetchall()
+    rows += conn.execute(
+        "SELECT id, title, assignee, status FROM tasks WHERE status='done' AND completed_at>=? "
+        "ORDER BY completed_at DESC", (int(done_since),),
+    ).fetchall()
+    lines = ["| 卡號 | 標題 | 負責 | 狀態 |", "|---|---|---|---|"]
+    for task_id, title, assignee, status in rows[:TABLE_ROWS]:
+        title = str(title or "").replace("|", "/")[:80]
+        lines.append(f"| {task_id} | {title} | {assignee or '-'} | {STATUS.get(status, status)} |")
+    if len(rows) > TABLE_ROWS:
+        lines.append(f"(另有 {len(rows) - TABLE_ROWS} 張未列出)")
+    if len(lines) == 2:
+        lines.append("| - | 沒有進行中或最近完成的卡 | - | - |")
+    return "\n".join(lines)
+
+
+def push(board: str, cfg: dict[str, Any], runner: Runner = run, now: Optional[float] = None) -> int:
+    now = time.time() if now is None else now
     state = load_state(board)
     if not state.get("session") or state.get("owner") != cfg.get("owner"):
         return 0
+    every = float(cfg.get("progress_minutes") or 0) * 60
     with closing(board_ops.connect(board)) as conn:
+        newest = conn.execute("SELECT COALESCE(MAX(id), 0) FROM task_events").fetchone()[0]
         if "cursor" not in state:
-            state["cursor"] = conn.execute("SELECT COALESCE(MAX(id), 0) FROM task_events").fetchone()[0]
+            state.update(cursor=newest, progress_cursor=newest, progress_at=now)
             save_state(board, state)
             return 0
         lines, last = pending_events(conn, cfg["owner"], int(state["cursor"]))
-    if lines:
+        marks = ",".join("?" * len(CHANGES))
+        changed = conn.execute(f"SELECT 1 FROM task_events WHERE id>? AND kind IN ({marks}) LIMIT 1",
+                               (int(state.get("progress_cursor", state["cursor"])), *CHANGES)).fetchone()
+        due = bool(every and changed and now - float(state.get("progress_at", 0)) >= every)
+        table = progress_table(conn, state.get("progress_at") or now - 86400) if every and (lines or due) else ""
+    if lines or due:
+        text = (EVENT_HEAD + "\n".join(lines)) if lines else PROGRESS_HEAD
+        if table:
+            text += "\n" + TABLE_NOTE + table
         done = runner(["--profile", cfg["owner"], "chat", "--source", "cli", "--resume", state["session"], "-Q",
-                       "-q", EVENT_HEAD + "\n".join(lines)])
+                       "-q", text])
         if done.returncode != 0:
             return 0
+        if table:
+            state.update(progress_cursor=newest, progress_at=now)
     state["cursor"] = last
     save_state(board, state)
     return len(lines)

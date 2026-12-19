@@ -129,6 +129,8 @@ Creates one conversation with the owner through the `hermes` CLI, titled `<board
 - opens the conversation if it does not exist yet;
 - sends what happened since the last tick into it with `hermes chat --resume`: completed owner and `驗收:` cards (a `目標:` card completing only means its chain is laid out, so it is not sent), and the owner's own cards blocked `needs_input` (its questions to you). The owner replies there.
 
+- attaches a progress table (card, purpose, assignee, status) to every batch, and sends one on its own at most every `progress_minutes` (default 60; `0` turns it off) when cards changed.
+
 You answer in the same conversation. There the owner is not running a card, so it can comment your decision on the card and unblock it. Every batch of events costs one owner turn. `--new` starts another conversation; `--off` stops sending.
 
 ## Tools, UI, review

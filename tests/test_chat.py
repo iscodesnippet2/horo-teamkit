@@ -58,7 +58,7 @@ def test_push_sends_owner_questions_and_followed_completions_once(board, cfg):
     assert chat.push(board, cfg, runner=hermes) == 2
     (call,) = hermes.calls
     assert call[:7] == ["--profile", "t-owner", "chat", "--source", "cli", "--resume", "s123"]
-    text = call[-1]
+    text = call[-1].split("teamkit 讀到的看板")[0]
     assert "要重啟遊戲嗎？A/B" in text and "C1 C2 PASS" in text and "小修" not in text and "鏈已排好" not in text
     assert chat.push(board, cfg, runner=hermes) == 0 and len(hermes.calls) == 1
 
@@ -80,3 +80,36 @@ def test_tick_opens_the_conversation_only_when_enabled(board, cfg, monkeypatch):
     assert "conversation" not in board_ops.tick(board, cfg)
     assert board_ops.tick(board, {**cfg, "conversation": True})["conversation"]["session"] == "s123"
 
+
+
+def test_progress_table_rides_on_events_and_is_sent_hourly_when_the_board_changed(board, cfg):
+    hermes = FakeHermes()
+    chat.open_conversation(board, cfg, runner=hermes)
+    chat.push(board, cfg, runner=hermes, now=1000)
+    work = _task(board, title="修 add")
+    check = _task(board, title="驗收:add 正確")
+    with closing(board_ops.connect(board)) as conn:
+        complete_task(conn, check, result="ok", summary="PASS")
+    hermes.calls.clear()
+    assert chat.push(board, cfg, runner=hermes, now=1100) == 1
+    text = hermes.calls[-1][-1]
+    assert "PASS" in text and "| 卡號 |" in text and f"| {work} | 修 add | t-worker |" in text and "完成" in text
+
+    hermes.calls.clear()
+    assert chat.push(board, cfg, runner=hermes, now=1200) == 0 and not hermes.calls
+    _task(board, title="新卡")
+    assert chat.push(board, cfg, runner=hermes, now=1300) == 0 and not hermes.calls
+    assert chat.push(board, cfg, runner=hermes, now=1100 + 3600) == 0
+    (call,) = hermes.calls
+    assert call[-1].startswith("[看板進度") and "新卡" in call[-1]
+    assert chat.push(board, cfg, runner=hermes, now=1100 + 7300) == 0 and len(hermes.calls) == 1
+
+
+def test_progress_off_sends_only_events(board, cfg):
+    hermes = FakeHermes()
+    cfg = {**cfg, "progress_minutes": 0}
+    chat.open_conversation(board, cfg, runner=hermes)
+    chat.push(board, cfg, runner=hermes, now=0)
+    _task(board, title="x")
+    hermes.calls.clear()
+    assert chat.push(board, cfg, runner=hermes, now=99999) == 0 and not hermes.calls

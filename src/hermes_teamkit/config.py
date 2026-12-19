@@ -33,6 +33,7 @@ DEFAULTS: dict[str, Any] = {
     "spec_tests": ["*test_*.py", "*_test.py"],
     "spec_context_bytes": 4000,
     "conversation": False,
+    "progress_minutes": 60,
 }
 
 
