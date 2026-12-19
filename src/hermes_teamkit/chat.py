@@ -87,6 +87,19 @@ def _reason(payload: Optional[str], key: str) -> str:
         return ""
 
 
+FAILED = ("FAIL", "未通過", "不通過", "沒通過", "沒過", "未過")
+PASSED = ("PASS", "通過")
+
+
+def _verdict(summary: str) -> str:
+    text = summary.upper()
+    if any(word in text for word in FAILED):
+        return "驗收未通過"
+    if any(word in text for word in PASSED):
+        return "驗收通過"
+    return "驗收結束(結論看摘要)"
+
+
 def pending_events(conn, owner: str, cursor: int) -> tuple[list[str], int]:
     rows = conn.execute(
         "SELECT e.id, e.kind, e.payload, t.id, t.title, t.assignee FROM task_events e JOIN tasks t ON t.id=e.task_id "
@@ -101,7 +114,8 @@ def pending_events(conn, owner: str, cursor: int) -> tuple[list[str], int]:
             if str(title or "").startswith(GOAL_TITLE):
                 continue
             summary = _reason(payload, "summary").splitlines()
-            lines.append(f"- 完成 {task_id} {title}" + (f":{summary[0][:200]}" if summary else ""))
+            label = _verdict(summary[0] if summary else "") if str(title or "").startswith(FOLLOW_TITLES) else "完成"
+            lines.append(f"- {label} {task_id} {title}" + (f":{summary[0][:200]}" if summary else ""))
         elif _reason(payload, "kind") == "needs_input" and assignee == owner:
             lines.append(f"- 需要指示者決定 {task_id} {title}:{_reason(payload, 'reason')[:1500]}")
     return lines, last

@@ -113,3 +113,19 @@ def test_progress_off_sends_only_events(board, cfg):
     _task(board, title="x")
     hermes.calls.clear()
     assert chat.push(board, cfg, runner=hermes, now=99999) == 0 and not hermes.calls
+
+
+def test_acceptance_verdict_is_named_in_the_push(board, cfg):
+    hermes = FakeHermes()
+    chat.open_conversation(board, cfg, runner=hermes)
+    chat.push(board, cfg, runner=hermes)
+    cards = {s: _task(board, title=f"驗收:{s}") for s in ("ok", "bad", "odd")}
+    with closing(board_ops.connect(board)) as conn:
+        complete_task(conn, cards["ok"], result="ok", summary="C1 C2 PASS")
+        complete_task(conn, cards["bad"], result="ok", summary="獨立驗收未通過：Enter 答錯，C1 PASS 其餘 FAIL")
+        complete_task(conn, cards["odd"], result="ok", summary="已重跑")
+    hermes.calls.clear()
+    assert chat.push(board, cfg, runner=hermes) == 3
+    text = hermes.calls[-1][-1]
+    assert f"- 驗收通過 {cards['ok']}" in text and f"- 驗收未通過 {cards['bad']}" in text
+    assert f"- 驗收結束(結論看摘要) {cards['odd']}" in text

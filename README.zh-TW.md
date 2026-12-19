@@ -134,7 +134,7 @@ hermes teamkit chat --board my-board
 用 `hermes` CLI 跟 owner 開一個對話，標題「<看板> 看板」並釘選，hermes-webui 切到 owner 的 profile 就在側欄看得到，打開直接回話就會接手。新看板 `init` 會打開這項。之後每次 tick:
 
 - 對話還不存在就建立；
-- 把上次之後發生的事用 `hermes chat --resume` 送進對話：owner 卡與「驗收:」卡完成(「目標:」卡完成只代表鏈排好，不送)，以及 owner 用 `needs_input` 擋住自己的卡(也就是要問你的事)。owner 會在對話裡回報。
+- 把上次之後發生的事用 `hermes chat --resume` 送進對話：owner 卡與「驗收:」卡完成(「驗收:」卡依摘要標成通過或未通過;「目標:」卡完成只代表鏈排好，不送)，以及 owner 用 `needs_input` 擋住自己的卡(也就是要問你的事)。owner 會在對話裡回報。
 - 每批事件附上進度表(卡號、目的、負責、狀態);卡片有變動時，最多每 `progress_minutes` 分鐘(預設 60,設 0 關閉)單獨送一次進度表。
 
 你在同一個對話回答。owner 在這裡不是在跑卡，可以把你的決定留言在卡上並解除。每送一批事件會用掉 owner 一輪。`--new` 另開對話；`--off` 停止送事件。
