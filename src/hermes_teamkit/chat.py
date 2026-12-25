@@ -130,6 +130,10 @@ CHANGES = ("created", "claimed", "completed", "blocked", "unblocked", "promoted"
 TABLE_ROWS = 40
 
 
+def _slot(at: float, every: float) -> int:
+    return int((at + time.localtime(at).tm_gmtoff) // every)
+
+
 def progress_table(conn, done_since: float) -> str:
     rows = conn.execute(
         "SELECT id, title, assignee, status FROM tasks WHERE status NOT IN ('done', 'archived') ORDER BY created_at",
@@ -165,7 +169,7 @@ def push(board: str, cfg: dict[str, Any], runner: Runner = run, now: Optional[fl
         marks = ",".join("?" * len(CHANGES))
         changed = conn.execute(f"SELECT 1 FROM task_events WHERE id>? AND kind IN ({marks}) LIMIT 1",
                                (int(state.get("progress_cursor", state["cursor"])), *CHANGES)).fetchone()
-        due = bool(every and changed and now - float(state.get("progress_at", 0)) >= every)
+        due = bool(every and changed and _slot(now, every) > _slot(float(state.get("progress_at", 0)), every))
         table = progress_table(conn, state.get("progress_at") or now - 86400) if every and (lines or due) else ""
     if lines or due:
         text = (EVENT_HEAD + "\n".join(lines)) if lines else PROGRESS_HEAD

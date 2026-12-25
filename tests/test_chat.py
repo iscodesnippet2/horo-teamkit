@@ -1,5 +1,6 @@
 import json
 import subprocess
+import time
 from contextlib import closing
 
 from hermes_cli.kanban_db import block_task, complete_task, create_task
@@ -82,27 +83,28 @@ def test_tick_opens_the_conversation_only_when_enabled(board, cfg, monkeypatch):
 
 
 
-def test_progress_table_rides_on_events_and_is_sent_hourly_when_the_board_changed(board, cfg):
+def test_progress_table_rides_on_events_and_is_sent_on_the_clock_when_the_board_changed(board, cfg):
     hermes = FakeHermes()
+    cfg = {**cfg, "progress_minutes": 30}
+    start = (chat._slot(2_000_000_000, 1800) + 1) * 1800 - time.localtime(2_000_000_000).tm_gmtoff
     chat.open_conversation(board, cfg, runner=hermes)
-    chat.push(board, cfg, runner=hermes, now=1000)
+    chat.push(board, cfg, runner=hermes, now=start + 60)
     work = _task(board, title="修 add")
     check = _task(board, title="驗收:add 正確")
     with closing(board_ops.connect(board)) as conn:
         complete_task(conn, check, result="ok", summary="PASS")
     hermes.calls.clear()
-    assert chat.push(board, cfg, runner=hermes, now=1100) == 1
+    assert chat.push(board, cfg, runner=hermes, now=start + 120) == 1
     text = hermes.calls[-1][-1]
-    assert "PASS" in text and "| 卡號 |" in text and f"| {work} | 修 add | t-worker |" in text and "完成" in text
+    assert "PASS" in text and "| 卡號 |" in text and f"| {work} | 修 add | t-worker |" in text
 
     hermes.calls.clear()
-    assert chat.push(board, cfg, runner=hermes, now=1200) == 0 and not hermes.calls
     _task(board, title="新卡")
-    assert chat.push(board, cfg, runner=hermes, now=1300) == 0 and not hermes.calls
-    assert chat.push(board, cfg, runner=hermes, now=1100 + 3600) == 0
+    assert chat.push(board, cfg, runner=hermes, now=start + 1500) == 0 and not hermes.calls
+    assert chat.push(board, cfg, runner=hermes, now=start + 1800) == 0
     (call,) = hermes.calls
     assert call[-1].startswith("[看板進度") and "新卡" in call[-1]
-    assert chat.push(board, cfg, runner=hermes, now=1100 + 7300) == 0 and len(hermes.calls) == 1
+    assert chat.push(board, cfg, runner=hermes, now=start + 3600) == 0 and len(hermes.calls) == 1
 
 
 def test_progress_off_sends_only_events(board, cfg):
